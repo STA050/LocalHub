@@ -10,5 +10,8 @@ cp -r ../server ../public ../node_modules ../package.json ../package-lock.json a
 mkdir -p app/node/bin
 cp "$NODE_BIN" app/node/bin/node
 chmod +x app/node/bin/node cmd/*
+if [ -n "${VERSION:-}" ]; then
+  sed -i "s/^version=.*/version=\"${VERSION#v}\"/" manifest
+fi
 fnpack build --nosign
 echo "Built LocalHub.fpk (unsigned, for manual install)"

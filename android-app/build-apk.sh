@@ -14,6 +14,9 @@ JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+if [ -n "${VERSION:-}" ]; then
+  sed -i "s/android:versionName=\"[^\"]*\"/android:versionName=\"${VERSION#v}\"/" app/src/main/AndroidManifest.xml
+fi
 "$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$JAR" \
   --manifest app/src/main/AndroidManifest.xml \
