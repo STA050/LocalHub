@@ -2,6 +2,7 @@ package com.sta050.localhub;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.DownloadManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -22,7 +23,9 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
+import android.widget.Switch;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -80,7 +83,9 @@ public class MainActivity extends Activity {
     private int tab = 0; // 0 files 1 clips 2 images 3 mine
     private FrameLayout content;
     private TextView serverChip;
-    private final Button[] navBtns = new Button[4];
+    private final Button[] navBtns = new Button[5];
+    private TextView pageTitle;
+    private Button fab;
     private ProgressBar progress;
     private final Map<String, Bitmap> thumbCache = new HashMap<>();
     private static final int REQ_FILE = 1001, REQ_IMAGE = 1002;
@@ -213,13 +218,16 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(CARD);
-        bar.setPadding(dp(16), dp(10), dp(12), dp(10));
-        TextView title = tv("LocalHub", 20, TEXT, true);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.setBackgroundColor(PRIMARY);
+        bar.setPadding(dp(16), dp(12), dp(12), dp(12));
+        TextView title = tv("LocalHub", 20, Color.WHITE, true);
         bar.addView(title);
+        pageTitle = tv("", 14, 0xFFD6E4FF, false);
+        pageTitle.setPadding(dp(10), dp(4), 0, 0);
+        pageTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(pageTitle);
         serverChip = tv("未连接", 13, PRIMARY, true);
-        serverChip.setBackground(round(0xFFEAF0FE, 16));
+        serverChip.setBackground(round(Color.WHITE, 16));
         serverChip.setPadding(dp(12), dp(6), dp(12), dp(6));
         serverChip.setOnClickListener(v -> showServerPicker());
         bar.addView(serverChip);
@@ -229,17 +237,31 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.GONE);
         root.addView(progress);
 
-        content = new FrameLayout(this);
-        content.setLayoutParams(new LinearLayout.LayoutParams(
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        root.addView(content);
+        content = new FrameLayout(this);
+        wrap.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        fab = btn("＋ 上传", true);
+        fab.setTextSize(16);
+        fab.setPadding(dp(20), dp(12), dp(20), dp(12));
+        fab.setBackground(round(PRIMARY, 28));
+        fab.setElevation(dp(6));
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fabLp.gravity = Gravity.BOTTOM | Gravity.END;
+        fabLp.setMargins(0, 0, dp(16), dp(16));
+        fab.setLayoutParams(fabLp);
+        wrap.addView(fab);
+        root.addView(wrap);
 
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(CARD);
         nav.setPadding(dp(8), dp(6), dp(8), dp(10));
-        String[] labels = {"文件", "剪贴板", "图床", "我的"};
-        for (int i = 0; i < 4; i++) {
+        String[] labels = {"文件", "剪贴板", "图床", "设置", "我的"};
+        for (int i = 0; i < 5; i++) {
             final int idx = i;
             Button b = new Button(this);
             b.setText(labels[i]);
@@ -256,7 +278,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderNav() {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             navBtns[i].setTextColor(i == tab ? PRIMARY : MUTED);
             navBtns[i].setTypeface(i == tab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             navBtns[i].setBackground(round(i == tab ? 0xFFEAF0FE : CARD, 12));
@@ -265,11 +287,21 @@ public class MainActivity extends Activity {
 
     private void renderTab() {
         renderNav();
-        if (cur() == null) { showMine(); return; }
+        String[] titles = {"文件快传", "剪贴板", "图床", "设置", "我的"};
+        pageTitle.setText(titles[tab]);
+        if (tab == 0) { fab.setText("＋ 上传文件"); fab.setVisibility(View.VISIBLE);
+            fab.setOnClickListener(v -> pickFiles(REQ_FILE)); }
+        else if (tab == 1) { fab.setText("＋ 新建文本"); fab.setVisibility(View.VISIBLE);
+            fab.setOnClickListener(v -> newClip()); }
+        else if (tab == 2) { fab.setText("＋ 上传图片"); fab.setVisibility(View.VISIBLE);
+            fab.setOnClickListener(v -> pickFiles(REQ_IMAGE)); }
+        else fab.setVisibility(View.GONE);
+        if (cur() == null && tab != 4) { showMine(); return; }
         switch (tab) {
             case 0: showFiles(""); break;
             case 1: showClips(""); break;
             case 2: showImages(); break;
+            case 3: showSettings(); break;
             default: showMine(); break;
         }
     }
@@ -335,7 +367,7 @@ public class MainActivity extends Activity {
     }
 
     private void connectAuto() {
-        if (servers.isEmpty()) { tab = 3; renderNav(); showMine(); return; }
+        if (servers.isEmpty()) { tab = 4; renderTab(); return; }
         serverChip.setText("连接中…");
         setContent(loadingView());
         io.execute(() -> {
@@ -434,7 +466,6 @@ public class MainActivity extends Activity {
     private void showFiles(String query) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.addView(headerRow("文件快传", "＋ 上传", () -> pickFiles(REQ_FILE)));
         root.addView(searchBox("搜索文件，回车确认", this::showFiles));
         ListView list = new ListView(this);
         list.setDivider(null);
@@ -503,7 +534,6 @@ public class MainActivity extends Activity {
     private void showClips(String query) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.addView(headerRow("剪贴板", "＋ 新建", this::newClip));
         root.addView(searchBox("搜索文本，回车确认", this::showClips));
         ListView list = new ListView(this);
         list.setDivider(null);
@@ -587,7 +617,6 @@ public class MainActivity extends Activity {
     private void showImages() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.addView(headerRow("图床", "＋ 上传图片", () -> pickFiles(REQ_IMAGE)));
         GridView grid = new GridView(this);
         grid.setNumColumns(3);
         grid.setHorizontalSpacing(dp(6));
@@ -608,7 +637,7 @@ public class MainActivity extends Activity {
     private View imageCell(JSONObject item) {
         FrameLayout cell = new FrameLayout(this);
         int size = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 3;
-        cell.setLayoutParams(new GridView.LayoutParams(size, size));
+        cell.setLayoutParams(new AbsListView.LayoutParams(size, size));
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackground(round(0xFFE5E7EB, 10));
@@ -658,14 +687,7 @@ public class MainActivity extends Activity {
                     ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                     switch (which) {
                         case 0:
-                            ImageView big = new ImageView(this);
-                            big.setAdjustViewBounds(true);
-                            loadBitmap("/api/images/" + item.optLong("id") + "/raw?t="
-                                    + item.optString("public_token", ""), big);
-                            ScrollView sv = new ScrollView(this);
-                            sv.addView(big);
-                            new AlertDialog.Builder(this).setView(sv)
-                                    .setPositiveButton("关闭", null).show();
+                            showBigImage(item);
                             break;
                         case 1:
                             cm.setPrimaryClip(ClipData.newPlainText("LocalHub", rawUrl));
@@ -756,8 +778,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(0, dp(8), 0, dp(16));
-        root.addView(headerRow("我的", null, null));
-
+        
         LinearLayout status = card();
         status.addView(tv(cur() == null ? "未连接服务器" : "已连接：" + cur().name, 16, TEXT, true));
         if (cur() != null) status.addView(tv(cur().url, 13, MUTED, false));
@@ -809,7 +830,7 @@ public class MainActivity extends Activity {
     }
 
     private void showServerPicker() {
-        if (servers.isEmpty()) { tab = 3; renderNav(); showMine(); return; }
+        if (servers.isEmpty()) { tab = 4; renderTab(); return; }
         String[] labels = new String[servers.size() + 1];
         for (int i = 0; i < servers.size(); i++) {
             labels[i] = (i == currentIndex ? "● " : "○ ") + servers.get(i).name + "\n" + servers.get(i).url;
@@ -818,7 +839,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("选择服务器地址")
                 .setItems(labels, (d, which) -> {
-                    if (which == servers.size()) { tab = 3; renderNav(); showMine(); }
+                    if (which == servers.size()) { tab = 4; renderTab(); }
                     else connectTo(which);
                 })
                 .setNeutralButton("自动重连", (d, w) -> connectAuto())
@@ -944,7 +965,7 @@ public class MainActivity extends Activity {
     private void handleShare(Intent intent) {
         if (servers.isEmpty()) {
             toast("先在 App 里添加服务器地址，再分享");
-            tab = 3; renderNav(); showMine();
+            tab = 4; renderTab();
             return;
         }
         List<Uri> uris = new ArrayList<>();
@@ -985,6 +1006,172 @@ public class MainActivity extends Activity {
             }
             final int f = found;
             runOnUiThread(() -> connectTo(f));
+        });
+    }
+
+    // ---------- settings ----------
+    private void showSettings() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(0, dp(8), 0, dp(24));
+        sv.addView(root);
+        setContent(sv);
+        root.addView(emptyView("加载设置…"));
+        io.execute(() -> {
+            try {
+                Resp r = http("GET", "/api/system/settings", null);
+                if (r.code == 401) { runOnUiThread(this::showLogin); return; }
+                JSONArray items = new JSONObject(r.body).getJSONArray("items");
+                runOnUiThread(() -> buildSettings(root, items));
+            } catch (Exception e) { toast("加载设置失败：" + e.getMessage()); }
+        });
+    }
+
+    private void buildSettings(LinearLayout root, JSONArray items) {
+        root.removeAllViews();
+        Map<String, Object> editors = new HashMap<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            String key = it.optString("key");
+            String type = it.optString("type");
+            LinearLayout c = card();
+            c.addView(tv(it.optString("label", key), 16, TEXT, true));
+            String desc = it.optString("desc", "");
+            if (!desc.isEmpty()) c.addView(tv(desc, 12, MUTED, false));
+            if (type.equals("switch")) {
+                Switch sw = new Switch(this);
+                sw.setChecked(it.optBoolean("value"));
+                sw.setPadding(0, dp(6), 0, 0);
+                c.addView(sw);
+                editors.put(key, sw);
+            } else if (type.equals("select")) {
+                JSONArray opts = it.optJSONArray("options");
+                JSONObject labels = it.optJSONObject("optionLabels");
+                String curVal = it.optString("value");
+                TextView val = tv(labels != null ? labels.optString(curVal, curVal) : curVal, 15, PRIMARY, true);
+                val.setPadding(0, dp(8), 0, dp(4));
+                final String[] chosen = {curVal};
+                val.setOnClickListener(v -> {
+                    if (opts == null) return;
+                    String[] names = new String[opts.length()];
+                    for (int j = 0; j < opts.length(); j++) {
+                        String o = opts.optString(j);
+                        names[j] = labels != null ? labels.optString(o, o) : o;
+                    }
+                    new AlertDialog.Builder(this).setItems(names, (d, w) -> {
+                        chosen[0] = opts.optString(w);
+                        val.setText(names[w]);
+                    }).show();
+                });
+                c.addView(val);
+                editors.put(key, chosen);
+            } else {
+                EditText et = new EditText(this);
+                if (type.equals("password")) {
+                    et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                    et.setHint(it.optBoolean("passwordSet") || it.optBoolean("tokenSet")
+                            ? "已设置，留空保持不变" : "未设置");
+                } else if (type.equals("number") || type.equals("slider")) {
+                    et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                    et.setText(it.optString("value"));
+                } else {
+                    et.setText(it.optString("value"));
+                }
+                c.addView(et);
+                editors.put(key, et);
+            }
+            root.addView(c);
+        }
+        Button save = btn("保存设置", true);
+        save.setTextSize(16);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(12), dp(10), dp(12), dp(10));
+        save.setLayoutParams(lp);
+        save.setPadding(0, dp(12), 0, dp(12));
+        save.setOnClickListener(v -> {
+            JSONObject body = new JSONObject();
+            try {
+                for (Map.Entry<String, Object> e : editors.entrySet()) {
+                    Object ed = e.getValue();
+                    if (ed instanceof Switch) body.put(e.getKey(), ((Switch) ed).isChecked());
+                    else if (ed instanceof String[]) body.put(e.getKey(), ((String[]) ed)[0]);
+                    else if (ed instanceof EditText) {
+                        String val = ((EditText) ed).getText().toString().trim();
+                        if (!val.isEmpty()) {
+                            try { body.put(e.getKey(), Double.parseDouble(val)); }
+                            catch (NumberFormatException ex) { body.put(e.getKey(), val); }
+                        }
+                    }
+                }
+            } catch (Exception ex) { toast("设置组装失败"); return; }
+            io.execute(() -> {
+                try {
+                    Resp r = http("PUT", "/api/system/settings", body.toString());
+                    if (r.code == 200) {
+                        String notice = new JSONObject(r.body).optString("notice", "");
+                        toast(notice.isEmpty() ? "设置已保存" : notice);
+                    } else {
+                        String msg = new JSONObject(r.body).optString("message", "HTTP " + r.code);
+                        toast("保存失败：" + msg);
+                    }
+                } catch (Exception ex) { toast("保存失败：" + ex.getMessage()); }
+            });
+        });
+        root.addView(save);
+    }
+
+    private void showBigImage(JSONObject item) {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        FrameLayout fl = new FrameLayout(this);
+        fl.setBackgroundColor(Color.BLACK);
+        ImageView big = new ImageView(this);
+        big.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        fl.addView(big, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView close = tv("✕ 关闭", 16, Color.WHITE, true);
+        close.setBackground(round(0x66000000, 18));
+        close.setPadding(dp(16), dp(8), dp(16), dp(8));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.TOP | Gravity.END;
+        clp.setMargins(0, dp(16), dp(16), 0);
+        close.setLayoutParams(clp);
+        close.setOnClickListener(v -> dlg.dismiss());
+        fl.addView(close);
+        TextView caption = tv(item.optString("name", "") + " · "
+                + fmtSize(item.optLong("size")), 13, Color.WHITE, false);
+        caption.setBackground(round(0x66000000, 14));
+        caption.setPadding(dp(12), dp(6), dp(12), dp(6));
+        FrameLayout.LayoutParams capLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        capLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        capLp.setMargins(0, 0, 0, dp(20));
+        caption.setLayoutParams(capLp);
+        fl.addView(caption);
+        dlg.setContentView(fl);
+        dlg.show();
+        loadBitmapFull("/api/images/" + item.optLong("id") + "/raw?t="
+                + item.optString("public_token", ""), big);
+    }
+
+    private void loadBitmapFull(String path, ImageView iv) {
+        io.execute(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(cur().url + path).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(30000);
+                String ck = cookie();
+                if (ck != null) c.setRequestProperty("Cookie", ck);
+                try (InputStream in = c.getInputStream()) {
+                    Bitmap bmp = BitmapFactory.decodeStream(in);
+                    if (bmp != null) runOnUiThread(() -> iv.setImageBitmap(bmp));
+                    else toast("这张图手机解码不了（可能是 RAW 格式）");
+                }
+                c.disconnect();
+            } catch (Exception e) { toast("加载大图失败：" + e.getMessage()); }
         });
     }
 }
