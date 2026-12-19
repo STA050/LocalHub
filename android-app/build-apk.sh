@@ -33,4 +33,5 @@ cp "$WORK/base.apk" "$WORK/app.apk"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" \
   --out "$OUT" "$WORK/aligned.apk"
 "$BT/apksigner" verify "$OUT"
+rm -f "$OUT.idsig"
 echo "Built $OUT"
