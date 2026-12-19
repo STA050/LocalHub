@@ -78,8 +78,8 @@
             <button id="cameraBtn" class="btn btn-soft only-mobile">📷 拍照上传</button>
           </div>
           <input type="file" id="fileInput" multiple class="hidden-input">
-          <input type="file" id="imageInput" accept="image/*" multiple class="hidden-input">
-          <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden-input">
+          <input type="file" id="imageInput" accept="image/*,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.tif,.tiff,.heic,.heif" multiple class="hidden-input">
+          <input type="file" id="cameraInput" accept="image/*,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.tif,.tiff,.heic,.heif" capture="environment" class="hidden-input">
         </div>
 
         <div id="transferPanel" class="transfer-panel hidden">
@@ -136,8 +136,8 @@
             <button id="imgPasteBtn" class="btn btn-soft">📋 粘贴剪贴板图片</button>
             <button id="imgCameraBtn" class="btn btn-soft only-mobile">📷 拍照</button>
           </div>
-          <input type="file" id="imgFileInput" accept="image/*" multiple class="hidden-input">
-          <input type="file" id="imgCameraInput" accept="image/*" capture="environment" class="hidden-input">
+          <input type="file" id="imgFileInput" accept="image/*,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.tif,.tiff,.heic,.heif" multiple class="hidden-input">
+          <input type="file" id="imgCameraInput" accept="image/*,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2,.pef,.srw,.tif,.tiff,.heic,.heif" capture="environment" class="hidden-input">
         </div>
         <div id="imageGrid" class="image-grid"></div>
         <div id="imageEmpty" class="empty hidden">还没有图片,粘贴一张截图试试</div>
@@ -207,9 +207,13 @@
       <option value="1h">1 小时</option>
       <option value="24h" selected>24 小时</option>
       <option value="7d">7 天</option>
-      <option value="burn">阅后即焚(访问一次后失效)</option>
       <option value="forever">永久保留</option>
     </select>
+    <label class="field-label">阅后即焚(可选,默认关)</label>
+    <div class="code-row">
+      <label class="switch"><input type="checkbox" id="shareBurnOn"><span class="track"></span></label>
+      <span class="muted">开启后,对方完整下载/读取一次链接即失效;自己传文件不用开</span>
+    </div>
     <label class="field-label">提取码</label>
     <div class="code-row">
       <label class="switch"><input type="checkbox" id="shareCodeOn" checked><span class="track"></span></label>

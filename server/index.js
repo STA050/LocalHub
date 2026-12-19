@@ -10,6 +10,7 @@ const { Hub } = require('./ws');
 const { authMiddleware, loginHandler, statusHandler, logoutHandler, hasSession, parseCookies } = require('./auth');
 const { Cleaner } = require('./cleanup');
 const { accessAllowed } = require('./net');
+const { safeEqual } = require('./util');
 const { DdnsUpdater } = require('./ddns');
 const { clipsRouter } = require('./routes/clips');
 const { filesRouter } = require('./routes/files');
@@ -66,7 +67,7 @@ function startServer(opts = {}) {
     if (hasSession(req)) return true;
     try {
       const u = new URL(req.url, 'http://localhost');
-      if (u.searchParams.get('key') === String(settings.get('access_key'))) return true;
+      if (safeEqual(u.searchParams.get('key'), settings.get('access_key'))) return true;
     } catch { /* ignore */ }
     return false;
   });
@@ -77,6 +78,9 @@ function startServer(opts = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+      "img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
     if (!connectionAllowed(req)) {
       const msg = '仅局域网模式:来自公网的连接已被拒绝(局域网与 Tailscale 不受影响)。如需公网访问,请在设置中开启 IPv6 / DDNS。';
       if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) {
@@ -99,15 +103,17 @@ function startServer(opts = {}) {
   // 分享页(公开)
   app.get('/s/:slug', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'share.html')));
 
-  const ctx = { settings, hub, dirs, port, startedAt: Date.now() };
+  const ctx = { settings, hub, dirs, port, dataDir, storageDir, startedAt: Date.now() };
 
-  // 访问保护:公开路径之外的全部 API 需要会话
+  // 访问保护:公开路径之外的全部 API 需要会话。
+  // 注意只能精确放行分享页的 info/content;前缀放行 /api/share/ 会把
+  // 分享管理列表(含提取码)与撤销接口一并暴露给未登录访客。
   const publicApi = [
-    p => p.startsWith('/api/share/'),
-    p => p.startsWith('/api/auth/'),
-    p => /^\/api\/images\/\d+\/(raw|thumb)$/.test(p),
-    p => p === '/api/system/lan',
-    p => p === '/api/system/dashboard' && false, // 仪表盘需登录
+    (p, req) => req.method === 'GET' && /^\/api\/share\/[^/]+\/(info|content)$/.test(p),
+    (p, req) => (req.method === 'POST' && p === '/api/auth/login')
+      || (req.method === 'GET' && p === '/api/auth/status')
+      || (req.method === 'POST' && p === '/api/auth/logout'),
+    (p, req) => req.method === 'GET' && /^\/api\/images\/\d+\/(raw|thumb)$/.test(p),
   ];
   app.use('/api', authMiddleware(settings, publicApi));
 
@@ -118,7 +124,7 @@ function startServer(opts = {}) {
   authRouter.post('/logout', logoutHandler());
   app.use('/api/auth', authRouter);
 
-  ctx.cleaner = new Cleaner(settings, dirs, (type, payload) => hub.broadcast(type, payload));
+  ctx.cleaner = new Cleaner(settings, dirs, (type, payload) => hub.broadcast(type, payload), storageDir);
   ctx.cleaner.start();
 
   ctx.ddns = new DdnsUpdater(settings, hub);
@@ -126,6 +132,8 @@ function startServer(opts = {}) {
   settings.onChange((key, val) => {
     const touched = key === '*batch' ? Object.keys(val || {}) : [key];
     if (touched.some(k => String(k).startsWith('ddns_'))) ctx.ddns.start();
+    // 清理开关/间隔改动后立即按新设置重排定时器,不必重启服务
+    if (touched.some(k => k === 'auto_cleanup_enabled' || k === 'cleanup_interval_minutes')) ctx.cleaner.start();
   });
 
   app.use('/api/clips', clipsRouter(ctx));
@@ -190,7 +198,13 @@ function startServer(opts = {}) {
 }
 
 if (require.main === module) {
-  startServer().catch(err => {
+  // 环境变量可覆盖端口与数据目录(Docker/NAS 部署、端口被占用时自救)
+  const envOpts = {};
+  if (process.env.PORT) envOpts.port = Number(process.env.PORT);
+  if (process.env.DATA_DIR) envOpts.dataDir = process.env.DATA_DIR;
+  if (process.env.STORAGE_DIR) envOpts.storageDir = process.env.STORAGE_DIR;
+  let instance = null;
+  startServer(envOpts).then(inst => { instance = inst; }).catch(err => {
     if (err.code === 'EADDRINUSE') {
       console.error('Failed to start: the configured port is busy - another LocalHub instance is probably still running.');
       console.error('Stop it first (Task Manager > node.exe), or change the port in settings.');
@@ -199,6 +213,13 @@ if (require.main === module) {
     }
     process.exit(1);
   });
+  // Docker/NAS 停止容器时优雅关闭,给进行中的请求与数据库收尾机会
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, async () => {
+      try { if (instance) await instance.close(); } catch { /* ignore */ }
+      process.exit(0);
+    });
+  }
 }
 
 module.exports = { startServer };

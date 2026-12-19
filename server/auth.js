@@ -1,6 +1,6 @@
 'use strict';
 const { getDB } = require('./db');
-const { shortId, createRateLimiter } = require('./util');
+const { shortId, createRateLimiter, safeEqual } = require('./util');
 
 const SESSION_COOKIE = 'lh_session';
 const SESSION_TTL_MS = 30 * 24 * 3600e3; // 会话有效期 30 天
@@ -36,7 +36,7 @@ function hasSession(req) {
 }
 
 function setSessionCookie(res, token) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
 }
 
 function clearSessionCookie(res) {
@@ -54,11 +54,11 @@ function authMiddleware(settings, publicPathTesters) {
     // 挂载在 /api 之下时 req.path 是相对路径,拼上 baseUrl 得到完整路径
     const urlPath = (req.baseUrl || '') + req.path;
     for (const t of publicPathTesters) {
-      if (t(urlPath)) return next();
+      if (t(urlPath, req)) return next();
     }
     // URL 参数免密授权(扫码链接携带)
     if (req.query && req.query.key) {
-      if (String(req.query.key) === String(settings.get('access_key'))) {
+      if (safeEqual(req.query.key, settings.get('access_key'))) {
         const token = createSession();
         setSessionCookie(res, token);
         // 去掉 key 参数继续(避免泄露到后续跳转)
@@ -102,6 +102,7 @@ function logoutHandler() {
   return function logout(req, res) {
     const db = getDB();
     const token = parseCookies(req)[SESSION_COOKIE];
+    // 服务端同步失效会话,仅清 Cookie 的话旧令牌仍可重放
     if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     clearSessionCookie(res);
     res.json({ ok: true });

@@ -4,11 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const archiver = require('archiver');
 const { getDB } = require('../db');
-const { safeName, shortId, nowMs, deviceFromUA, contentDisposition, humanSize } = require('../util');
+const { safeName, shortId, nowMs, deviceFromUA, contentDisposition, resolveStoredPath, relativeStoredPath } = require('../util');
 
 /** 局域网文件快传 API(流式上传下载) */
 function filesRouter(ctx) {
-  const { hub, settings, dirs } = ctx;
+  const { hub, settings, dirs, storageDir } = ctx;
+  const absOf = (row) => resolveStoredPath(storageDir, row.path);
   const r = express.Router();
 
   const byId = (id) => getDB().prepare('SELECT * FROM files WHERE id = ?').get(id);
@@ -81,6 +82,7 @@ function filesRouter(ctx) {
       if (maxBytes > 0 && received > maxBytes) abort(`文件超过大小上限 ${settings.get('max_file_size_mb')} MB`);
     });
     req.on('aborted', () => {
+      aborted = true;
       try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
       hub.broadcast('upload:cancelled', { uploadId, ck });
     });
@@ -95,6 +97,13 @@ function filesRouter(ctx) {
     ws.on('close', () => {
       clearInterval(stallTimer);
       if (aborted) return;
+      // 声明大小与实际接收不一致 = 传输中断,不入库半截文件
+      if (declaredSize > 0 && received !== declaredSize) {
+        try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
+        hub.broadcast('upload:cancelled', { uploadId, ck });
+        if (!res.headersSent) res.status(400).json({ error: 'incomplete', message: '上传中断,文件不完整' });
+        return;
+      }
       const db = getDB();
       const now = nowMs();
       const info = db.prepare('INSERT INTO files(name, mime, size, path, device, created_at) VALUES(?,?,?,?,?,?)')
@@ -103,11 +112,21 @@ function filesRouter(ctx) {
       try {
         fs.renameSync(tmpPath, finalPath);
       } catch {
-        // 跨盘符等情况退化为复制
-        fs.copyFileSync(tmpPath, finalPath);
-        fs.rmSync(tmpPath, { force: true });
+        try {
+          // 跨盘符等情况退化为复制
+          fs.copyFileSync(tmpPath, finalPath);
+          fs.rmSync(tmpPath, { force: true });
+        } catch (err) {
+          db.prepare('DELETE FROM files WHERE id = ?').run(info.lastInsertRowid);
+          try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
+          console.error('[files] finalize error', err.message);
+          if (!res.headersSent) res.status(500).json({ error: 'write_failed' });
+          return;
+        }
       }
-      db.prepare('UPDATE files SET path = ? WHERE id = ?').run(finalPath, info.lastInsertRowid);
+      // 存相对路径,整个 data/ 搬家后记录不失效
+      db.prepare('UPDATE files SET path = ? WHERE id = ?')
+        .run(relativeStoredPath(storageDir, finalPath), info.lastInsertRowid);
       const row = byId(info.lastInsertRowid);
       hub.broadcast('upload:done', { uploadId, ck });
       hub.broadcast('file:created', row);
@@ -118,30 +137,40 @@ function filesRouter(ctx) {
   // 单文件下载(支持 Range,便于移动端视频拖动播放)
   r.get('/:id/download', (req, res) => {
     const row = byId(req.params.id);
-    if (!row || !fs.existsSync(row.path)) return res.status(404).json({ error: 'not_found' });
-    const stat = fs.statSync(row.path);
+    const absPath = row && absOf(row);
+    if (!row || !fs.existsSync(absPath)) return res.status(404).json({ error: 'not_found' });
+    const stat = fs.statSync(absPath);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Disposition', contentDisposition(row.name));
+    res.setHeader('Content-Type', row.mime || 'application/octet-stream');
     const range = req.headers.range;
     if (range) {
       const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (m) {
-        let start = m[1] === '' ? 0 : parseInt(m[1], 10);
-        let end = m[2] === '' ? stat.size - 1 : parseInt(m[2], 10);
-        if (isNaN(start) || start > end || end >= stat.size) {
+      if (m && (m[1] !== '' || m[2] !== '')) {
+        let start, end;
+        if (m[1] === '') {
+          // 后缀范围 bytes=-N:最后 N 字节
+          const suffix = parseInt(m[2], 10);
+          start = Math.max(0, stat.size - suffix);
+          end = stat.size - 1;
+        } else {
+          start = parseInt(m[1], 10);
+          end = m[2] === '' ? stat.size - 1 : Math.min(parseInt(m[2], 10), stat.size - 1);
+        }
+        if (isNaN(start) || isNaN(end) || start > end || start >= stat.size) {
           res.status(416).setHeader('Content-Range', `bytes */${stat.size}`);
           return res.end();
         }
         res.status(206);
         res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
         res.setHeader('Content-Length', end - start + 1);
-        const stream = fs.createReadStream(row.path, { start, end });
+        const stream = fs.createReadStream(absPath, { start, end });
+        stream.on('error', () => res.destroy());
         return stream.pipe(res);
       }
     }
     res.setHeader('Content-Length', stat.size);
-    res.setHeader('Content-Type', row.mime || 'application/octet-stream');
-    const stream = fs.createReadStream(row.path);
+    const stream = fs.createReadStream(absPath);
     stream.on('error', () => res.destroy());
     stream.pipe(res);
   });
@@ -151,7 +180,7 @@ function filesRouter(ctx) {
     const db = getDB();
     const ids = String(req.query.ids || '').split(',').map(s => parseInt(s, 10)).filter(n => Number.isInteger(n) && n > 0);
     if (!ids.length) return res.status(400).json({ error: 'no_ids' });
-    const rows = ids.map(byId).filter(Boolean).filter(f => fs.existsSync(f.path));
+    const rows = ids.map(byId).filter(Boolean).filter(f => fs.existsSync(absOf(f)));
     if (!rows.length) return res.status(404).json({ error: 'not_found' });
     const zipName = `LocalHub_文件_${new Date().toISOString().slice(0, 10)}.zip`;
     res.setHeader('Content-Type', 'application/zip');
@@ -165,7 +194,7 @@ function filesRouter(ctx) {
       let k = 1;
       while (used.has(n)) { n = `${path.basename(f.name, path.extname(f.name))}(${k++})${path.extname(f.name)}`; }
       used.add(n);
-      archive.file(f.path, { name: n });
+      archive.file(absOf(f), { name: n });
     }
     archive.finalize();
   });
@@ -174,7 +203,7 @@ function filesRouter(ctx) {
     const db = getDB();
     const row = byId(req.params.id);
     if (!row) return res.status(404).json({ error: 'not_found' });
-    try { fs.rmSync(row.path, { force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(absOf(row), { force: true }); } catch { /* ignore */ }
     db.prepare('DELETE FROM files WHERE id = ?').run(row.id);
     hub.broadcast('file:deleted', { id: row.id });
     res.json({ ok: true });
@@ -187,7 +216,7 @@ function filesRouter(ctx) {
     for (const id of ids) {
       const row = byId(id);
       if (!row) continue;
-      try { fs.rmSync(row.path, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(absOf(row), { force: true }); } catch { /* ignore */ }
       db.prepare('DELETE FROM files WHERE id = ?').run(id);
       n++;
     }

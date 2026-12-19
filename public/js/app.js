@@ -247,10 +247,13 @@
     return `截图_${stamp}.${ext}`;
   }
 
+  const RAW_EXT_RE = /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw|tif|tiff|heic|heif)$/i;
+  const isImageFile = (f) => (f.type || '').startsWith('image/') || RAW_EXT_RE.test(f.name || '');
+
   function uploadFileList(list, target) {
     const files = [...(list || [])];
     if (!files.length) return;
-    const allImages = files.every(f => f.type.startsWith('image/'));
+    const allImages = files.every(isImageFile);
     const t = target || (allImages ? 'images' : 'files');
     for (const f of files) {
       if (t === 'images') processAndUploadImage(f, f.name);
@@ -406,11 +409,13 @@
 
   async function processAndUploadImage(file, name) {
     name = name || file.name || autoImageName(file);
-    let blob = file, mime = file.type || 'image/png';
+    let blob = file;
+    // RAW 等格式浏览器常常不给 MIME,按扩展名补一个,服务端以魔数校正
+    let mime = file.type || (RAW_EXT_RE.test(name) ? 'image/x-raw' : 'image/png');
     const fmt = state.settings?.image_default_format || 'original';
     const quality = Number(state.settings?.webp_quality ?? 0.8);
     const target = fmt === 'webp' ? 'image/webp' : fmt === 'jpeg' ? 'image/jpeg' : null;
-    if (target && target !== mime && mime !== 'image/svg+xml') {
+    if (target && target !== mime && mime !== 'image/svg+xml' && !RAW_EXT_RE.test(name)) {
       const converted = await canvasConvert(blob, target, quality);
       if (converted) {
         blob = converted; mime = converted.type;
@@ -471,7 +476,7 @@
   async function convertImageToWebP(item) {
     toast('正在转换 WebP…');
     try {
-      const res = await fetch(`/api/images/${item.id}/raw`);
+      const res = await fetch(`/api/images/${item.id}/raw?t=${encodeURIComponent(item.public_token || '')}`);
       const blob = await res.blob();
       const quality = Number(state.settings?.webp_quality ?? 0.8);
       const converted = await canvasConvert(blob, 'image/webp', quality);
@@ -760,10 +765,10 @@
     $('#imageEmpty').classList.toggle('hidden', state.images.length > 0);
     grid.innerHTML = '';
     for (const img of state.images) {
-      const src = `/api/images/${img.id}/${img.has_thumb ? 'thumb' : 'raw'}`;
+      const src = `/api/images/${img.id}/${img.has_thumb ? 'thumb' : 'raw'}?t=${encodeURIComponent(img.public_token || '')}`;
       const el = document.createElement('div');
       el.className = 'image-card';
-      const direct = `${location.origin}/api/images/${img.id}/raw`;
+      const direct = `${location.origin}/api/images/${img.id}/raw?t=${encodeURIComponent(img.public_token || '')}`;
       el.innerHTML = `
         <div class="image-thumb"><img src="${src}" loading="lazy" alt="${esc(img.name)}"></div>
         <div class="image-info">
@@ -776,7 +781,7 @@
           <button class="img-act" data-cp="html" title="复制 HTML 标签">HTML</button>
           ${img.mime !== 'image/webp' ? `<button class="img-act" data-convert="${img.id}">转 WebP</button>` : ''}
           <button class="img-act" data-share="${img.id}">分享</button>
-          <a class="img-act" href="/api/images/${img.id}/raw?dl=1" download>下载</a>
+          <a class="img-act" href="/api/images/${img.id}/raw?dl=1&t=${encodeURIComponent(img.public_token || '')}" download>下载</a>
           <button class="img-act danger" data-del="${img.id}">删除</button>
         </div>`;
       grid.appendChild(el);
@@ -785,7 +790,7 @@
       const card = b.closest('.image-card');
       const id = Number(card.querySelector('[data-del]').dataset.del);
       const img = state.images.find(x => x.id === id);
-      const direct = `${location.origin}/api/images/${id}/raw`;
+      const direct = `${location.origin}/api/images/${id}/raw?t=${encodeURIComponent(state.images.find(x => x.id === id)?.public_token || '')}`;
       const kind = b.dataset.cp;
       const text = kind === 'direct' ? direct : kind === 'md' ? `![img](${direct})` : `<img src="${direct}" alt="${esc(img?.name || 'img')}" />`;
       if (await copyText(text)) toast(kind === 'direct' ? '直链已复制' : kind === 'md' ? 'Markdown 已复制' : 'HTML 已复制', 'ok');
@@ -1004,11 +1009,12 @@
     } else if (it.type === 'password') {
       // 密文显示:已保存时输入框为空、占位符显示圆点;小眼睛可查看明文(访问口令为哈希,不可查看)
       const isAccess = it.key === 'access_password';
-      const saved = isAccess ? it.passwordSet : !!it.value;
+      const saved = isAccess ? it.passwordSet : !!it.tokenSet;
       const ph = isAccess
         ? (saved ? '••••••••(已设置,留空=不变)' : '4~64 位口令')
         : (saved ? '••••••••(已保存,留空=不变)' : '令牌');
-      ctrl = `<div class="token-box"><input class="number-input" style="width:200px;text-align:left" type="text" data-set="${it.key}" value="" placeholder="${ph}" data-original="${esc(it.value || '')}" autocomplete="new-password">${isAccess ? '' : '<button type="button" class="icon-btn" data-reveal="1" title="查看/隐藏明文">👁</button>'}</div>`;
+      // 密钥不回传前端:只能重新填写覆盖,不能查看已保存的值
+      ctrl = `<div class="token-box"><input class="number-input" style="width:200px;text-align:left" type="password" data-set="${it.key}" value="" placeholder="${ph}" autocomplete="new-password"></div>`;
     } else {
       const unit = it.key.includes('mb') ? 'MB' : '分钟';
       ctrl = `<input class="number-input" type="number" data-set="${it.key}" min="${it.min}" max="${it.max}" value="${it.value}"><span class="unit">${unit}</span>`;
@@ -1025,16 +1031,6 @@
       <div class="setting-ctrl">${ctrl}</div>`;
     const input = row.querySelector('[data-set]');
     input.addEventListener('change', () => saveSetting(input));
-    // 小眼睛:查看/隐藏已保存的令牌明文(DDNS 令牌为明文存储以供 API 调用)
-    const eye = row.querySelector('[data-reveal]');
-    if (eye) {
-      let shown = false;
-      eye.addEventListener('click', () => {
-        shown = !shown;
-        if (shown) { input.value = it.value || ''; eye.textContent = '🙈'; }
-        else { input.value = ''; eye.textContent = '👁'; }
-      });
-    }
     if (input.type === 'range') {
       input.addEventListener('input', () => {
         row.querySelector('[data-slider-val]').textContent = Math.round(Number(input.value) * 100) + '%';
@@ -1054,9 +1050,9 @@
     if (input.dataset.original !== undefined && value === input.dataset.original) {
       return;
     }
-    // 访问口令留空 = 保持不变(服务端不会覆盖),不发请求
-    if (key === 'access_password' && !String(value).trim()) {
-      toast('口令未修改(留空保持原值)');
+    // 密钥留空 = 保持不变(服务端不会覆盖),不发请求
+    if ((key === 'access_password' || key === 'ddns_token') && !String(value).trim()) {
+      toast('未修改(留空保持原值)');
       return;
     }
     isLocalSettingsEdit = true;
@@ -1254,6 +1250,7 @@
     $('#shareModal').classList.remove('hidden');
     const codeOn = $('#shareCodeOn');
     codeOn.checked = true;
+    $('#shareBurnOn').checked = false; // 阅后即焚默认关,每次打开弹窗重置
     genShareCode();
   }
   function genShareCode() {
@@ -1272,7 +1269,7 @@
     try {
       const r = await api('/api/share', {
         method: 'POST',
-        body: { target_type: ctx.type, target_id: ctx.id, expiry: $('#shareExpiry').value, code: codeVal },
+        body: { target_type: ctx.type, target_id: ctx.id, expiry: $('#shareExpiry').value, code: codeVal, burn_after_read: $('#shareBurnOn').checked },
       });
       const url = `${location.origin}${r.url}`;
       $('#shareResult').classList.remove('hidden');

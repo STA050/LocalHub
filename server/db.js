@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS images (
   height INTEGER,
   path TEXT NOT NULL,
   thumb_path TEXT,
+  public_token TEXT,
   device TEXT,
   created_at INTEGER NOT NULL
 );
@@ -70,12 +72,25 @@ function openDB(dataDir) {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }
 
 function getDB() {
   if (!db) throw new Error('DB not opened');
   return db;
+}
+
+/** 轻量迁移:旧库补列并回填 */
+function migrate(db) {
+  const cols = db.prepare('PRAGMA table_info(images)').all().map(r => r.name);
+  if (!cols.includes('public_token')) {
+    db.exec('ALTER TABLE images ADD COLUMN public_token TEXT');
+  }
+  // 图片直链令牌:旧图片补随机令牌,直链不再能靠自增 id 枚举
+  const missing = db.prepare('SELECT id FROM images WHERE public_token IS NULL OR public_token = \'\'').all();
+  const upd = db.prepare('UPDATE images SET public_token = ? WHERE id = ?');
+  for (const row of missing) upd.run(crypto.randomBytes(16).toString('hex'), row.id);
 }
 
 function closeDB() {

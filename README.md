@@ -13,7 +13,7 @@ npm start
 # → http://localhost:5217
 ```
 
-运行测试(47 项集成测试:流式上传下载字节校验、剪贴板增删改查、过期清理、提取码、访问保护等):
+运行测试(104 项集成测试:流式上传下载字节校验、剪贴板增删改查、过期清理、提取码、访问保护等):
 
 ```bash
 npm test
@@ -54,7 +54,7 @@ npm test
 
 - 新设备首次打开需输入口令,已授权设备记住登录状态(会话持久化在 SQLite,重启不失效);
 - 扫码二维码自动携带 **免密授权参数**,手机扫码即自动登录;
-- 图片直链(`​/api/images/:id/raw`)保持局域网公开 —— 这是图床功能的基础。
+- 图片直链(`/api/images/:id/raw?t=<令牌>`)带随机令牌,工作台复制的直链/Markdown/HTML 已自动带上;无令牌且未登录时返回 403,不能靠自增 id 枚举。
 
 ## IPv6 与 DDNS 远程访问(默认关闭)
 
@@ -67,7 +67,7 @@ npm test
 - ⚠️ 全局 IPv6 理论上可从公网直达,**请务必开启「访问口令保护」**;
 - 部分路由器默认拦截 IPv6 入站,需在路由器后台放行(常叫"IPv6 防火墙"开关)。
 
-**DDNS 动态域名**(设置 → 远程访问):公网地址会随重拨变化,开启后自动把最新地址更新到你的域名,手机永远访问同一个域名:
+**DDNS 动态域名**(设置 → 远程访问):公网地址会随重拨变化,开启后自动把最新地址更新到你的域名,手机永远访问同一个域名。注意:开启 IPv6/DDNS 前必须先设置访问口令并开启访问保护(联锁,防止公网裸奔);公网开启期间不能关掉口令保护。
 
 | 服务商 | 令牌 | 域名填写 | 国内直连可达性 |
 | --- | --- | --- | --- |
@@ -116,67 +116,10 @@ pm2 start server/index.js --name localhub
 pm2 save && pm2 startup   # 开机自启
 ```
 
-### Docker
+### 服务端直接运行(Linux / NAS,不用 Docker)
 
-```dockerfile
-FROM node:24-alpine
-WORKDIR /app
-COPY package.json ./
-RUN npm install --omit=dev
-COPY server ./server
-COPY public ./public
-VOLUME /app/data
-EXPOSE 5217
-CMD ["node", "server/index.js"]
-```
-
-```bash
-docker build -t localhub .
-docker run -d --name localhub --network host -v ./data:/app/data localhub
-# Windows/Mac 无 host 网络时:-p 5217:5217
-```
-
-> 数据库挂载在 `data/` 卷中,容器重建不丢数据。
-
-## 配置端口 / 数据目录
-
-默认端口 `5217`(可在设置页修改,重启生效),也可用环境变量覆盖启动参数:
-
-```js
-// server/index.js 导出可编程接口
-const { startServer } = require('./server/index.js');
-startServer({ port: 8080, dataDir: 'D:/localhub-data' });
-```
-
-## 目录结构
-
-```
-localhub-transfer/
-├── server/
-│   ├── index.js        # 服务入口:HTTP + 静态资源 + 路由装配
-│   ├── db.js           # SQLite(node:sqlite,零原生依赖)
-│   ├── settings.js     # 可视化设置定义与校验
-│   ├── auth.js         # 访问口令 / 会话 / URL 免密授权
-│   ├── ws.js           # WebSocket 推送中心(心跳保活)
-│   ├── cleanup.js      # 定时清理:过期分享、超期内容、孤儿文件、磁盘统计
-│   ├── net.js          # 局域网 IP 检测
-│   ├── util.js         # 设备识别、语言检测、安全文件名…
-│   └── routes/         # clips / files / images / share / system
-├── public/
-│   ├── index.html      # 工作台 SPA(桌面侧边栏 + 移动端底部导航)
-│   ├── share.html      # 独立分享页(提取码门禁)
-│   ├── css/style.css   # Notion/Linear 风格浅色主题
-│   └── js/             # app.js / highlighter.js(自研语法高亮)/ share.js
-└── test/integration.test.mjs
-```
-
-## 安全说明
-
-- 本应用面向**可信局域网**;访问口令用于防误入,不是加密传输(HTTP);
-- **口令哈希存储**:访问口令以 scrypt 加盐哈希落库,数据库泄露也不会泄露口令(旧明文启动时自动迁移);
-- **防爆破限速**:登录同 IP 15 分钟 4 次失败即临时封锁;分享提取码同 IP 10 分钟 8 次错误即封锁,正确后自动清零;
-- **WebSocket 鉴权**:开启访问保护后,实时推送连接同样需要会话,未授权设备无法窃听剪贴板流;
-- **会话有效期**:登录会话 30 天自动过期,过期会话由清理任务回收;
-- **安全响应头**:nosniff / SAMEORIGIN / no-referrer;
-- 提取码、会话 token、免密 key 均随机生成;上传文件名做了路径安全净化,超限文件在收到第一个字节前即拒绝;
-- 忘记口令:停止服务后执行 `node -e "const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('data/localhub.db');db.prepare(\"DELETE FROM settings WHERE key IN ('access_password','access_password_enabled')\").run()"` 再启动,即可重新设置。
+用服务端包(自带 Node 与依赖):解压后在目录里执行 `./start.sh` 即可,
+数据在同目录 `data/`。进程直接跑在宿主机上,局域网/Tailscale 来源判定、
+二维码地址、DDNS 全局 IPv6 检测都天然正确。后台常驻可用
+`nohup ./start.sh > localhub.log 2>&1 &`,开机自启把这条命令加到
+NAS 的计划任务/自启脚本里。端口被占用时可用 `PORT=5218 ./start.sh` 换端口。

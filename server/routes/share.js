@@ -2,7 +2,7 @@
 const express = require('express');
 const fs = require('fs');
 const { getDB } = require('../db');
-const { makeSlug, genCode, nowMs, contentDisposition, createRateLimiter } = require('../util');
+const { makeSlug, genCode, nowMs, contentDisposition, createRateLimiter, resolveStoredPath } = require('../util');
 const { serializeClip } = require('./clips');
 
 const EXPIRY_MAP = { '1h': 3600e3, '24h': 86400e3, '7d': 604800e3 };
@@ -25,7 +25,7 @@ function failCode(req, share) {
 
 /** 分享链接 API(带提取码/过期时间/阅后即焚) */
 function shareRouter(ctx) {
-  const { hub } = ctx;
+  const { hub, storageDir } = ctx;
   const r = express.Router();
 
   const findShare = (slugOrId) => {
@@ -47,14 +47,15 @@ function shareRouter(ctx) {
   // 创建分享
   r.post('/', (req, res) => {
     const db = getDB();
-    const { target_type, target_id, expiry, code } = req.body || {};
+    const { target_type, target_id, expiry, code, burn_after_read } = req.body || {};
     if (!['file', 'image', 'clip'].includes(target_type)) return res.status(400).json({ error: 'bad_target_type' });
     const table = { file: 'files', image: 'images', clip: 'clips' }[target_type];
     const target = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(Number(target_id));
     if (!target) return res.status(404).json({ error: 'target_not_found' });
 
     let expiresAt = null, burn = 0;
-    if (expiry === 'burn') burn = 1;
+    // 阅后即焚是独立可选开关(默认关),与有效期互不绑定;expiry='burn' 为旧版兼容
+    if (burn_after_read === true || expiry === 'burn') burn = 1;
     else if (EXPIRY_MAP[expiry]) expiresAt = nowMs() + EXPIRY_MAP[expiry];
     else if (expiry !== 'forever') return res.status(400).json({ error: 'bad_expiry' });
 
@@ -142,33 +143,57 @@ function shareRouter(ctx) {
     const t = targetRow(share);
     if (!t) return res.status(404).json({ error: 'target_missing' });
 
-    db.prepare('UPDATE shares SET access_count = access_count + 1 WHERE id = ?').run(share.id);
-    if (share.burn_after_read) {
-      // 阅后即焚:分享链接失效(内容本体保留在工作台)
-      db.prepare('DELETE FROM shares WHERE id = ?').run(share.id);
+    // 阅后即焚:预览不烧;真正交付内容后才失效,下载中断可重试
+    const isPreview = req.query.preview === '1';
+    const burn = () => {
+      if (share.burn_after_read && !isPreview) {
+        db.prepare('DELETE FROM shares WHERE id = ?').run(share.id);
+      }
+    };
+    if (!isPreview) {
+      db.prepare('UPDATE shares SET access_count = access_count + 1 WHERE id = ?').run(share.id);
     }
 
     if (share.target_type === 'clip') {
+      burn();
       if (req.query.format === 'json') return res.json(serializeClip(t));
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.send(t.content);
     }
-    if (share.target_type === 'image') {
-      if (!fs.existsSync(t.path)) return res.status(404).json({ error: 'target_missing' });
-      res.setHeader('Content-Type', t.mime || 'image/png');
-      res.setHeader('Content-Disposition', contentDisposition(t.name, true));
-      const stream = fs.createReadStream(t.path);
-      stream.on('error', () => res.destroy());
-      return stream.pipe(res);
-    }
-    // file
-    if (!fs.existsSync(t.path)) return res.status(404).json({ error: 'target_missing' });
-    const stat = fs.statSync(t.path);
+    const absPath = resolveStoredPath(storageDir, t.path);
+    if (!fs.existsSync(absPath)) return res.status(404).json({ error: 'target_missing' });
+    const stat = fs.statSync(absPath);
+    // 内联预览一律沙箱化:上传者声明的 MIME(如 text/html、SVG)不能借本站源执行脚本
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Type', t.mime || 'application/octet-stream');
-    res.setHeader('Content-Disposition', contentDisposition(t.name, req.query.preview === '1'));
-    res.setHeader('Content-Length', stat.size);
-    const stream = fs.createReadStream(t.path);
+    res.setHeader('Accept-Ranges', 'bytes');
+    if (share.target_type === 'image') {
+      res.setHeader('Content-Disposition', contentDisposition(t.name, req.query.dl !== '1'));
+    } else {
+      res.setHeader('Content-Disposition', contentDisposition(t.name, isPreview));
+    }
+    let start = 0;
+    let end = stat.size - 1;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (m && (m[1] !== '' || m[2] !== '')) {
+      if (m[1] === '') {
+        start = Math.max(0, stat.size - parseInt(m[2], 10));
+      } else {
+        start = parseInt(m[1], 10);
+        end = m[2] === '' ? end : Math.min(parseInt(m[2], 10), end);
+      }
+      if (isNaN(start) || isNaN(end) || start > end || start >= stat.size) {
+        res.status(416).setHeader('Content-Range', `bytes */${stat.size}`);
+        return res.end();
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    }
+    res.setHeader('Content-Length', end - start + 1);
+    const stream = fs.createReadStream(absPath, { start, end });
     stream.on('error', () => res.destroy());
+    // 完整交付(非 Range 分片或最后一片)后才烧掉阅后即焚链接
+    res.on('finish', () => { if (end === stat.size - 1) burn(); });
     stream.pipe(res);
   });
 

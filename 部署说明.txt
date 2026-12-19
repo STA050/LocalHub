@@ -1,0 +1,28 @@
+LocalHub 部署说明(v1.0.4,不用 Docker)
+====================================
+
+【服务端包 localhub-server-linux-x64.zip】给飞牛 NAS / Linux 服务器
+1. 把 zip 上传到 NAS,解压到一个目录(比如 /vol1/localhub)。
+2. SSH 进 NAS,cd 到该目录,执行:./start.sh
+   依赖已在包里。启动脚本会先检查系统 Node(>=22.5),有就直接用;
+   没有就自动下载 Node 到同目录 node/ 文件夹(约 31MB,只下一次,带 SHA256 校验)。
+3. 浏览器打开 http://<NAS的局域网IP>:5217
+4. 后台常驻:nohup ./start.sh > localhub.log 2>&1 &
+   开机自启:把上面这条命令加到 NAS 的计划任务(开机执行)里。
+   停止:kill 掉 node 进程,或 pkill -f "server/index.js"。
+5. 数据全在同目录 data/ 里,备份/迁移就拷这个目录。
+服务端包同时支持 x86_64 和 arm64 NAS,脚本自动判断架构下载对应 Node。
+
+【Portable 版 localhub-portable-win-x64.zip】给 Windows 电脑
+1. 解压到任意文件夹(整个文件夹可移动、可删除,不往系统装东西)。
+2. 双击 Start-LocalHub.bat,浏览器自动打开。
+   启动脚本会先检查系统 Node(>=22.5),有就直接用;没有就自动下载
+   到同目录 node\ 文件夹(约 37MB,只下一次,带 SHA256 校验)。
+3. 关闭黑色窗口 = 停止服务。数据在同目录 data/。
+
+【第一次打开后建议】
+1. 设置里先设访问口令并开启访问保护(开 IPv6/DDNS 前必须,已做联锁)。
+2. 内容保留期默认 7 天自动清理,不想删就改大或填 0(永久),
+   或关掉自动清理开关。
+3. 外出访问优先 Tailscale(NAS 和手机都装,连 NAS 的 Tailscale 地址);
+   IPv6 DDNS 作为备用,需要时再开。

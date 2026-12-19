@@ -1,5 +1,7 @@
 'use strict';
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 /** 解析 User-Agent 得到设备标识(如 "Windows · Chrome"、"Android · Firefox") */
 function deviceFromUA(ua) {
@@ -39,11 +41,59 @@ function makeSlug() {
 }
 
 function genCode() {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  return String(crypto.randomInt(1000, 10000));
 }
 
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/** 常量时间字符串比较(长度不同直接返回 false) */
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a ?? ''));
+  const bb = Buffer.from(String(b ?? ''));
+  if (ba.length !== bb.length || ba.length === 0) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+/**
+ * 数据库里存相对 storageDir 的路径(如 files/f1_a.txt),迁移 data/ 不失效。
+ * 兼容旧版绝对路径:原路径不存在时按文件名到 files/、images/ 下找。
+ */
+function resolveStoredPath(storageDir, stored) {
+  if (!stored) return stored;
+  if (!path.isAbsolute(stored)) return path.join(storageDir, stored);
+  if (fs.existsSync(stored)) return stored;
+  for (const sub of ['files', 'images']) {
+    const cand = path.join(storageDir, sub, path.basename(stored));
+    if (fs.existsSync(cand)) return cand;
+  }
+  return stored;
+}
+
+function relativeStoredPath(storageDir, absPath) {
+  const rel = path.relative(storageDir, absPath);
+  return rel.startsWith('..') ? absPath : rel;
+}
+
+/** 按文件头魔数识别图片类型,返回 MIME 或 null(不信任客户端声明) */
+function sniffImageMime(buf) {
+  if (!buf || buf.length < 4) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  const head = buf.subarray(0, 16).toString('latin1');
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return 'image/gif';
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'image/webp';
+  if (head.startsWith('BM')) return 'image/bmp';
+  if (head.slice(4, 8) === 'ftyp' && /^(avif|avis)/.test(head.slice(8, 12))) return 'image/avif';
+  if (head.slice(4, 8) === 'ftyp' && head.slice(8, 11) === 'crx') return 'image/x-canon-cr3';
+  // TIFF 家族:TIFF 本身及 DNG/NEF/ARW/CR2 等 RAW 都是 TIFF 容器
+  if ((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00)
+    || (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a)) return 'image/tiff';
+  if (head.startsWith('FUJIFILMCCD-RAW')) return 'image/x-fuji-raf';
+  const text = buf.subarray(0, 1024).toString('utf8').trimStart();
+  if ((text.startsWith('<svg') || text.startsWith('<?xml')) && /<svg[\s>]/.test(text)) return 'image/svg+xml';
+  return null;
 }
 
 function nowMs() { return Date.now(); }
@@ -134,4 +184,4 @@ function createRateLimiter(windowMs, max) {
   };
 }
 
-module.exports = { deviceFromUA, safeName, shortId, makeSlug, genCode, sha256, nowMs, contentDisposition, detectLang, humanSize, createRateLimiter };
+module.exports = { deviceFromUA, safeName, shortId, makeSlug, genCode, sha256, safeEqual, resolveStoredPath, relativeStoredPath, sniffImageMime, nowMs, contentDisposition, detectLang, humanSize, createRateLimiter };

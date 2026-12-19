@@ -1,10 +1,16 @@
+# LocalHub 归档仓库:排除运行时数据、缓存与本地产物
 node_modules/
 data/
+storage/
 server.log
 *.log
 LocalHub-v*.zip
 dist/
 _t_*.bat
 _trace*.bat
-_debug*
+_debug*.*
 _*.cjs
+*.tmp
+node/
+.cache-node/
+.stage-release/

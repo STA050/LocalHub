@@ -36,7 +36,14 @@ function systemRouter(ctx) {
   r.get('/lan/qr', async (req, res) => {
     let urls = await addressUrlsStable(ctx.port);
     if (!settings.get('ipv6_enabled')) urls = urls.filter(u => u.family === 4);
+    // 只允许为本机地址/DDNS 域名生成二维码,防止把免密 key 拼到任意主机上
+    const allowedHosts = new Set(urls.map(u => u.host));
+    const ddnsDomain = String(settings.get('ddns_domain') || '').trim();
+    if (settings.get('ddns_enabled') && ddnsDomain) allowedHosts.add(ddnsDomain);
     const host = String(req.query.host || req.query.ip || (urls[0] || {}).host || '127.0.0.1');
+    if (!allowedHosts.has(host)) {
+      return res.status(400).json({ error: 'bad_host', message: '该地址不在本机可用地址列表中' });
+    }
     let url = `http://${host}:${ctx.port}`;
     if (settings.get('access_password_enabled')) url += `?key=${encodeURIComponent(String(settings.get('access_key')))}`;
     const svg = await QRCode.toString(url, { type: 'svg', margin: 1, width: 240 });
@@ -77,39 +84,57 @@ function systemRouter(ctx) {
   r.get('/settings', (req, res) => {
     res.json({
       items: settings.describe().map(it => {
-        if (it.key === 'access_password') {
-          // 口令只下发"是否已设置",不回传明文/哈希;前端留空 = 保持不变
-          return { ...it, value: '', passwordSet: !!settings.get('access_password') };
+        if (SECRET_KEYS.has(it.key)) {
+          // 密钥只下发"是否已设置",不回传明文/哈希;前端留空 = 保持不变
+          return { ...it, value: '', passwordSet: !!settings.get(it.key), tokenSet: !!settings.get(it.key) };
         }
         return it;
       }),
       restartRequired: ['port'],
-      accessKey: settings.get('access_key'),
     });
   });
 
   r.put('/settings', (req, res) => {
     const body = req.body || {};
     const before = { port: settings.get('port'), pwEnabled: settings.get('access_password_enabled') };
+    const asBool = (v) => v === true || v === 'true' || v === 1;
+    const next = (key) => (body[key] !== undefined ? asBool(body[key]) : !!settings.get(key));
+    const passwordWillSet = !!settings.get('access_password')
+      || (typeof body.access_password === 'string' && body.access_password.trim() !== '');
+    const touchesGuard = ['access_password_enabled', 'access_password', 'ipv6_enabled', 'ddns_enabled']
+      .some(k => body[k] !== undefined);
+    if (touchesGuard) {
+      if (next('access_password_enabled') && !passwordWillSet) {
+        return res.status(400).json({ error: 'password_required', message: '开启访问保护前请先设置口令' });
+      }
+      // 公网入口与口令联锁:没有口令保护时不允许开启 IPv6/DDNS,
+      // 公网开启期间也不允许关掉口令保护(先关公网开关)
+      if ((next('ipv6_enabled') || next('ddns_enabled')) && !(next('access_password_enabled') && passwordWillSet)) {
+        return res.status(400).json({
+          error: 'public_requires_password',
+          message: '开启 IPv6/DDNS 公网访问前,必须先设置访问口令并开启访问保护',
+        });
+      }
+    }
     let applied;
     try { applied = settings.setMany(body); }
     catch (err) { return res.status(err.status || 400).json({ error: 'bad_value', message: err.message }); }
-    const warn = settings.validate();
-    if (warn) {
-      // 口令保护开启但无口令 → 回滚开关
-      if (body.access_password_enabled === true) {
-        settings.set('access_password_enabled', false, true);
-        applied.access_password_enabled = false;
-        return res.status(400).json({ error: 'password_required', message: warn });
-      }
-    }
     if (applied.access_password_enabled === false) {
       // 关闭保护后清空所有会话
       require('../db').getDB().prepare('DELETE FROM sessions').run();
     }
-    hub.broadcast('settings:updated', { applied });
+    if (applied.access_password !== undefined) {
+      // 改口令后旧会话与旧二维码免密 key 一并失效,需重新登录/扫码
+      require('../db').getDB().prepare('DELETE FROM sessions').run();
+      const { shortId } = require('../util');
+      settings.set('access_key', shortId(16), true);
+    }
+    // 广播与响应都不携带密钥明文/哈希
+    const safeApplied = { ...applied };
+    for (const k of SECRET_KEYS) if (k in safeApplied) safeApplied[k] = true;
+    hub.broadcast('settings:updated', { applied: safeApplied });
     res.json({
-      ok: true, applied,
+      ok: true, applied: safeApplied,
       restartRequired: applied.port !== undefined && applied.port !== before.port,
       notice: applied.port !== undefined && applied.port !== before.port ? `端口已改为 ${applied.port},重启服务后生效` : null,
     });
@@ -132,7 +157,7 @@ function systemRouter(ctx) {
   });
 
   r.post('/cleanup', async (req, res) => {
-    const result = await cleaner.run();
+    const result = await cleaner.run({ manual: true });
     res.json({ ok: true, result });
   });
 

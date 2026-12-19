@@ -52,6 +52,31 @@ async function PUT_JSON(p, body) {
 async function DEL(p) {
   return fetch(base + p, { method: 'DELETE', headers: { cookie: cookieJar } });
 }
+/** 开启口令保护并登录(公网开关与口令联锁后,开 IPv6/DDNS 前必须先做这步) */
+async function enableProtection(password) {
+  await PUT_JSON('/api/system/settings', { access_password_enabled: true });
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  assert.equal(login.status, 200, '开启保护后登录成功');
+  cookieJar = 'lh_session=' + /lh_session=([^;]+)/.exec(login.headers.get('set-cookie'))[1];
+}
+async function disableProtection() {
+  await PUT_JSON('/api/system/settings', { access_password_enabled: false });
+}
+/** 回到已知状态:登录拿到有效会话,关公网开关与口令保护 */
+async function resetGuardState() {
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'strongpw99' }),
+  });
+  if (login.status === 200) {
+    cookieJar = 'lh_session=' + /lh_session=([^;]+)/.exec(login.headers.get('set-cookie'))[1];
+  }
+  await PUT_JSON('/api/system/settings', { ipv6_enabled: false, ddns_enabled: false });
+  await disableProtection();
+}
 
 /** 解析 zip 中央目录,返回条目名列表 */
 function zipEntries(buf) {
@@ -301,7 +326,8 @@ describe('局域网大文件流式上传/下载(真实字节校验)', () => {
   test('删除文件后磁盘同步清理', async () => {
     const d = await j(await GET(`/api/files`));
     const f = d.items.find(x => x.id === fileId);
-    const diskPath = f.path;
+    assert.ok(!path.isAbsolute(f.path), '数据库存相对路径,搬家不失效');
+    const diskPath = path.join(tmpRoot, 'storage', f.path);
     assert.ok(fs.existsSync(diskPath));
     await DEL(`/api/files/${fileId}`);
     assert.equal(fs.existsSync(diskPath), false);
@@ -312,6 +338,7 @@ describe('局域网大文件流式上传/下载(真实字节校验)', () => {
 
 describe('图床:粘贴/上传、直链、缩略图回退', () => {
   let imgId;
+  let imgToken;
   test('上传图片并访问直链', async () => {
     const r = await fetch(`${base}/api/images/upload?name=${encodeURIComponent('测试图.png')}&width=1&height=1`, {
       method: 'POST', headers: { 'content-type': 'image/png', cookie: cookieJar }, body: PNG_1PX,
@@ -319,7 +346,11 @@ describe('图床:粘贴/上传、直链、缩略图回退', () => {
     assert.equal(r.status, 201);
     const img = await j(r);
     imgId = img.id;
-    const raw = await GET(`/api/images/${imgId}/raw`);
+    imgToken = img.public_token;
+    assert.ok(imgToken, '上传返回直链令牌');
+    const noToken = await fetch(`${base}/api/images/${imgId}/raw`);
+    assert.equal(noToken.status, 403, '无令牌直链被拒,不能靠 id 枚举');
+    const raw = await GET(`/api/images/${imgId}/raw?t=${imgToken}`);
     assert.equal(raw.status, 200);
     assert.match(raw.headers.get('content-type'), /image\/png/);
     const buf = Buffer.from(await raw.arrayBuffer());
@@ -334,7 +365,7 @@ describe('图床:粘贴/上传、直链、缩略图回退', () => {
   test('图床列表与缩略图回退到原图', async () => {
     const d = await j(await GET('/api/images'));
     assert.ok(d.items.some(i => i.id === imgId));
-    const thumb = await GET(`/api/images/${imgId}/thumb`);
+    const thumb = await GET(`/api/images/${imgId}/thumb?t=${imgToken}`);
     assert.equal(thumb.status, 200);
   });
   test('图片替换(WebP 转换入库)', async () => {
@@ -345,13 +376,13 @@ describe('图床:粘贴/上传、直链、缩略图回退', () => {
     const img = await j(r);
     assert.equal(img.mime, 'image/webp');
     assert.equal(img.size, webpBytes.length);
-    const raw = await GET(`/api/images/${imgId}/raw`);
+    const raw = await GET(`/api/images/${imgId}/raw?t=${imgToken}`);
     assert.match(raw.headers.get('content-type'), /image\/webp/);
   });
   test('删除图片清理磁盘', async () => {
     const r = await DEL(`/api/images/${imgId}`);
     assert.equal(r.status, 200);
-    const raw = await GET(`/api/images/${imgId}/raw`);
+    const raw = await GET(`/api/images/${imgId}/raw?t=${imgToken}`);
     assert.equal(raw.status, 404);
   });
 });
@@ -550,7 +581,10 @@ describe('访问口令保护', () => {
   });
   test('URL 参数免密授权(?key=)', async () => {
     const d0 = await j(await GET('/api/system/settings'));
-    const key = d0.accessKey;
+    assert.ok(!('accessKey' in d0), '设置接口不再下发免密 key');
+    const qr = await j(await GET('/api/system/lan/qr'));
+    const key = new URL(qr.url).searchParams.get('key');
+    assert.ok(key, '二维码 URL 携带免密 key');
     const r = await fetch(`${base}/api/clips?key=${key}`, { redirect: 'manual' });
     assert.equal(r.status, 200);
     assert.match(r.headers.get('set-cookie'), /lh_session=/);
@@ -653,6 +687,7 @@ describe('DDNS 动态域名', () => {
   });
 
   test('DDNS 设置保存与状态接口', async () => {
+    await enableProtection('1234');
     const put = await PUT_JSON('/api/system/settings', { ddns_provider: 'custom', ddns_url_template: 'http://127.0.0.1:9/up?ip={ipv6}' });
     assert.equal(put.status, 200);
     const st = await PUT_JSON('/api/system/settings', { ddns_enabled: true, ddns_domain: 'hub.example.com', ddns_token: 'abc,123' });
@@ -672,6 +707,7 @@ describe('DDNS 动态域名', () => {
     getDB().prepare("DELETE FROM settings WHERE key = 'ddns_token'").run();
     const d2 = await j(await GET('/api/system/ddns'));
     assert.equal(d2.enabled, false);
+    await disableProtection();
   });
 });
 
@@ -887,6 +923,7 @@ describe('Dynu 服务商', () => {
 
 describe('IPv6 开关', () => {
   test('关闭后:lan 接口仅 IPv4、DDNS 不发布 AAAA;开启恢复', async () => {
+    await enableProtection('1234');
     await PUT_JSON('/api/system/settings', { ipv6_enabled: false });
     const lanOff = await j(await GET('/api/system/lan'));
     assert.ok(lanOff.urls.every(u => u.family === 4), '关闭后所有地址都是 IPv4');
@@ -901,6 +938,8 @@ describe('IPv6 开关', () => {
     if (hasGlobalV6OnHost) {
       assert.ok(lanOn.urls.some(u => u.family === 6), '重新开启后 IPv6 地址恢复显示');
     }
+    await PUT_JSON('/api/system/settings', { ipv6_enabled: false });
+    await disableProtection();
   });
 });
 
@@ -1013,6 +1052,7 @@ describe('安全增强', () => {
 
 describe('二维码入口与显示优化', () => {
   test('DDNS 关闭时二维码不含域名入口,开启时作为首选', async () => {
+    await enableProtection('strongpw99');
     await PUT_JSON('/api/system/settings', { ddns_enabled: true, ddns_domain: 'hub.example.com' });
     let d = await j(await GET('/api/system/lan'));
     assert.equal(d.urls[0].label, 'DDNS 域名');
@@ -1023,9 +1063,11 @@ describe('二维码入口与显示优化', () => {
     assert.ok(!d.urls.some(u => u.label === 'DDNS 域名'), '关闭后不再显示域名入口');
     assert.ok(d.urls.length >= 1, '仍有 IP 地址入口');
     await PUT_JSON('/api/system/settings', { ddns_enabled: false, ddns_domain: '' });
+    await disableProtection();
   });
 
   test('Tailscale 网卡地址显示为 Tailscale-IPv4/IPv6', async () => {
+    await enableProtection('strongpw99');
     // 新默认仅局域网:显式开启 IPv6 才能看到 Tailscale-IPv6 标签
     await PUT_JSON('/api/system/settings', { ipv6_enabled: true });
     const d = await j(await GET('/api/system/lan'));
@@ -1037,13 +1079,15 @@ describe('二维码入口与显示优化', () => {
       }
     }
     await PUT_JSON('/api/system/settings', { ipv6_enabled: false });
+    await disableProtection();
   });
 
-  test('DDNS 令牌:设置接口返回供前端密文展示与查看', async () => {
+  test('DDNS 令牌:设置接口不回传明文,只报是否已设置', async () => {
     await PUT_JSON('/api/system/settings', { ddns_token: 'tokview123' });
     const d = await j(await GET('/api/system/settings'));
     const it = d.items.find(i => i.key === 'ddns_token');
-    assert.equal(it.value, 'tokview123', '令牌明文仅提供给已授权设备(前端密文显示+眼睛查看)');
+    assert.equal(it.value, '', '令牌明文不回传前端');
+    assert.equal(it.tokenSet, true, '只报告令牌已设置');
     await PUT_JSON('/api/system/settings', { ddns_token: '' });
     getDB().prepare("DELETE FROM settings WHERE key = 'ddns_token'").run();
   });
@@ -1086,6 +1130,7 @@ describe('仅局域网模式(连接级封锁)', () => {
   // 从本机全局 IPv6 / Tailscale IPv6 地址访问,模拟外部入口
   let globalV6 = null, tsV6 = null;
   before(async () => {
+    await enableProtection('strongpw99');
     const d = await j(await GET('/api/system/lan'));
     await PUT_JSON('/api/system/settings', { ipv6_enabled: true });
     const d2 = await j(await GET('/api/system/lan'));
@@ -1130,6 +1175,11 @@ describe('仅局域网模式(连接级封锁)', () => {
     const r = await fetch(`http://${globalV6}:${srv.port}/api/auth/status`);
     assert.equal(r.status, 200);
     await PUT_JSON('/api/system/settings', { ipv6_enabled: false });
+  });
+
+  after(async () => {
+    await PUT_JSON('/api/system/settings', { ipv6_enabled: false });
+    await disableProtection();
   });
 });
 
@@ -1183,4 +1233,180 @@ describe('连接准入判定(accessAllowed)', () => {
       assert.equal(accessAllowed(ip, opts), expected);
     });
   }
+});
+
+describe('P0 修复回归', () => {
+  test('分享管理接口未登录 401,分享页 info 仍公开', async () => {
+    await resetGuardState();
+    const c = await j(await POST_JSON('/api/clips', { content: '白名单回归测试' }));
+    const s = await j(await POST_JSON('/api/share', { target_type: 'clip', target_id: c.id, expiry: 'forever', code: '4321' }));
+    assert.ok(s.slug, '分享创建成功');
+    await enableProtection('strongpw99');
+    const list = await fetch(`${base}/api/share/list`);
+    assert.equal(list.status, 401, '未登录不能列出分享(含提取码)');
+    const del = await fetch(`${base}/api/share/${s.id}`, { method: 'DELETE' });
+    assert.equal(del.status, 401, '未登录不能撤销分享');
+    const create = await fetch(`${base}/api/share`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target_type: 'clip', target_id: c.id, expiry: 'forever' }),
+    });
+    assert.equal(create.status, 401, '未登录不能创建分享');
+    const info = await fetch(`${base}/api/share/${s.slug}/info?code=4321`);
+    assert.equal(info.status, 200, '分享页 info 仍可公开访问');
+    const lan = await fetch(`${base}/api/system/lan`);
+    assert.equal(lan.status, 401, '保护模式下 lan 地址列表需登录');
+    await disableProtection();
+    await DEL(`/api/share/${s.id}`);
+    await DEL(`/api/clips/${c.id}`);
+  });
+
+  test('公网开关与口令联锁', async () => {
+    await resetGuardState();
+    const bad = await PUT_JSON('/api/system/settings', { ipv6_enabled: true });
+    assert.equal(bad.status, 400, '无口令保护时不能开 IPv6');
+    assert.equal((await j(bad)).error, 'public_requires_password');
+    const d = await j(await GET('/api/system/settings'));
+    assert.equal(d.items.find(i => i.key === 'ipv6_enabled').value, false, '被拒后开关未生效');
+    await enableProtection('strongpw99');
+    const ok = await PUT_JSON('/api/system/settings', { ipv6_enabled: true });
+    assert.equal(ok.status, 200, '有口令保护时可开 IPv6');
+    const badOff = await PUT_JSON('/api/system/settings', { access_password_enabled: false });
+    assert.equal(badOff.status, 400, '公网开启期间不能关口令保护');
+    await PUT_JSON('/api/system/settings', { ipv6_enabled: false });
+    await disableProtection();
+  });
+
+  test('DDNS 令牌不回传、不广播,设置定义不重复', async () => {
+    await resetGuardState();
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws`);
+    await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
+    const seen = [];
+    ws.on('message', (data) => seen.push(data.toString()));
+    const put = await PUT_JSON('/api/system/settings', { ddns_token: 'supersecret999' });
+    const pd = await j(put);
+    assert.notEqual(pd.applied.ddns_token, 'supersecret999', '响应不含令牌明文');
+    await new Promise(r => setTimeout(r, 300));
+    ws.close();
+    assert.ok(!seen.join('').includes('supersecret999'), 'WebSocket 广播不含令牌明文');
+    const d = await j(await GET('/api/system/settings'));
+    const tokens = d.items.filter(i => i.key === 'ddns_token');
+    assert.equal(tokens.length, 1, 'ddns_token 只定义一次');
+    assert.equal(tokens[0].value, '');
+    assert.equal(tokens[0].tokenSet, true);
+    getDB().prepare("DELETE FROM settings WHERE key = 'ddns_token'").run();
+  });
+
+  test('自动清理开关关闭时定时清理不删,手动清理豁免置顶与分享中内容', async () => {
+    await resetGuardState();
+    await PUT_JSON('/api/system/settings', { auto_cleanup_enabled: false, item_retention_minutes: 1 });
+    const pinned = await j(await POST_JSON('/api/clips', { content: '置顶保留', pinned: true }));
+    const normal = await j(await POST_JSON('/api/clips', { content: '普通过期' }));
+    const up = await fetch(`${base}/api/files/upload?name=shared-old.bin`, {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie: cookieJar }, body: Buffer.from('data'),
+    });
+    const file = await j(up);
+    const share = await j(await POST_JSON('/api/share', { target_type: 'file', target_id: file.id, expiry: 'forever' }));
+    const old = Date.now() - 10 * 60000;
+    const db = getDB();
+    db.prepare('UPDATE clips SET created_at = ? WHERE id IN (?, ?)').run(old, pinned.id, normal.id);
+    db.prepare('UPDATE files SET created_at = ? WHERE id = ?').run(old, file.id);
+    const scheduled = await srv.cleaner.run();
+    assert.equal(scheduled.skipped, true, '开关关闭时定时清理跳过');
+    let clips = await j(await GET('/api/clips?limit=200'));
+    assert.ok(clips.items.some(c => c.id === normal.id), '定时清理未删普通剪贴板');
+    await srv.cleaner.run({ manual: true });
+    clips = await j(await GET('/api/clips?limit=200'));
+    assert.ok(!clips.items.some(c => c.id === normal.id), '手动清理删过期普通剪贴板');
+    assert.ok(clips.items.some(c => c.id === pinned.id), '置顶剪贴板豁免保留期');
+    const dl = await GET(`/api/files/${file.id}/download`);
+    assert.equal(dl.status, 200, '分享中的文件豁免保留期');
+    await DEL(`/api/share/${share.id}`);
+    await DEL(`/api/files/${file.id}`);
+    await DEL(`/api/clips/${pinned.id}`);
+    await PUT_JSON('/api/system/settings', { auto_cleanup_enabled: true, item_retention_minutes: 10080 });
+  });
+
+  test('图片无大小上限,RAW 格式可传,SVG 沙箱', async () => {
+    // 文件上限设为 1MB 也不影响图片:RAW 原图不受限
+    await PUT_JSON('/api/system/settings', { max_file_size_mb: 1 });
+    const rawBytes = Buffer.concat([
+      Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]), // TIFF/RAW 头
+      Buffer.alloc(2 * 1024 * 1024, 7),
+    ]);
+    const rawUp = await fetch(`${base}/api/images/upload?name=IMG_0001.CR2`, {
+      method: 'POST', headers: { 'content-type': 'image/x-raw', cookie: cookieJar }, body: rawBytes,
+    });
+    assert.equal(rawUp.status, 201, '超过文件上限的 RAW 图片照常上传');
+    const rawImg = await j(rawUp);
+    assert.equal(rawImg.size, rawBytes.length);
+    const rawGet = await fetch(`${base}/api/images/${rawImg.id}/raw?t=${rawImg.public_token}`);
+    assert.equal(rawGet.status, 200);
+    assert.match(rawGet.headers.get('content-security-policy') || '', /sandbox/);
+    await DEL(`/api/images/${rawImg.id}`);
+    await PUT_JSON('/api/system/settings', { max_file_size_mb: 0 });
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const up = await fetch(`${base}/api/images/upload?name=x.svg`, {
+      method: 'POST', headers: { 'content-type': 'image/svg+xml', cookie: cookieJar }, body: svg,
+    });
+    assert.equal(up.status, 201);
+    const img = await j(up);
+    const raw = await fetch(`${base}/api/images/${img.id}/raw?t=${img.public_token}`);
+    assert.equal(raw.status, 200);
+    assert.match(raw.headers.get('content-security-policy') || '', /sandbox/, 'SVG 直链沙箱化');
+    await DEL(`/api/images/${img.id}`);
+  });
+
+  test('阅后即焚:可选开关默认关,预览不烧,交付后失效', async () => {
+    const c = await j(await POST_JSON('/api/clips', { content: '阅后即焚预览测试' }));
+    const plain = await j(await POST_JSON('/api/share', { target_type: 'clip', target_id: c.id, expiry: '24h' }));
+    assert.equal(plain.burn_after_read, false, '不打开关时默认不焚');
+    await DEL(`/api/share/${plain.id}`);
+    const s = await j(await POST_JSON('/api/share', { target_type: 'clip', target_id: c.id, expiry: '24h', burn_after_read: true }));
+    assert.equal(s.burn_after_read, true, '开关打开后与有效期独立生效');
+    const preview = await GET(`/api/share/${s.slug}/content?preview=1&format=json`);
+    assert.equal(preview.status, 200, '预览可看');
+    const read = await GET(`/api/share/${s.slug}/content?format=json`);
+    assert.equal(read.status, 200, '预览后仍可正式读取');
+    const again = await GET(`/api/share/${s.slug}/content?format=json`);
+    assert.equal(again.status, 404, '交付后链接失效');
+    await DEL(`/api/clips/${c.id}`);
+  });
+
+  test('改口令后旧会话失效', async () => {
+    await enableProtection('strongpw99');
+    const oldCookie = cookieJar;
+    await PUT_JSON('/api/system/settings', { access_password: 'newpass123' });
+    const stale = await fetch(`${base}/api/clips`, { headers: { cookie: oldCookie } });
+    assert.equal(stale.status, 401, '改口令后旧会话失效');
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'newpass123' }),
+    });
+    assert.equal(login.status, 200, '新口令可登录');
+    cookieJar = 'lh_session=' + /lh_session=([^;]+)/.exec(login.headers.get('set-cookie'))[1];
+    await PUT_JSON('/api/system/settings', { access_password: 'strongpw99' });
+    await enableProtection('strongpw99');
+    await disableProtection();
+  });
+
+  test('Range 后缀与超界截断', async () => {
+    const up = await fetch(`${base}/api/files/upload?name=range.bin`, {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie: cookieJar },
+      body: Buffer.from('0123456789'),
+    });
+    const f = await j(up);
+    const suffix = await GET(`/api/files/${f.id}/download`, { range: 'bytes=-3' });
+    assert.equal(suffix.status, 206);
+    assert.equal(await suffix.text(), '789', '后缀范围取最后 3 字节');
+    const clamp = await GET(`/api/files/${f.id}/download`, { range: 'bytes=8-999' });
+    assert.equal(clamp.status, 206);
+    assert.equal(clamp.headers.get('content-range'), 'bytes 8-9/10', '超界结束位置被截断');
+    assert.equal(await clamp.text(), '89');
+    await DEL(`/api/files/${f.id}`);
+  });
+
+  test('二维码只允许本机地址', async () => {
+    const bad = await GET('/api/system/lan/qr?host=evil.example.com');
+    assert.equal(bad.status, 400, '任意主机不能拼免密 key 生成二维码');
+  });
 });

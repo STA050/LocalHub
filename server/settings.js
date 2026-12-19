@@ -32,13 +32,12 @@ const SETTINGS_DEF = [
   { key: 'ddns_provider', type: 'select', def: 'dnspod', options: ['dnspod', 'aliyun', 'cloudflare', 'desec', 'godaddy', 'duckdns', 'dynv6', 'dynu', 'noip', 'custom'], optionLabels: { dnspod: 'DNSPod(腾讯云)', aliyun: '阿里云 DNS', cloudflare: 'Cloudflare', desec: 'deSEC.io(免费)', godaddy: 'GoDaddy', duckdns: 'DuckDNS(免费)', dynv6: 'Dynv6(免费)', dynu: 'Dynu', noip: 'No-IP(免费)', custom: '自定义更新 URL' }, label: '解析服务商', desc: '令牌格式——DNSPod:「ID,Token」;阿里云:「AccessKeyID,AccessKeySecret」;No-IP:「用户名,密码」;GoDaddy:「key:secret」;Dynu:API-Key 或「ClientID,ClientSecret」;Cloudflare:API Token(另填 Zone ID);DuckDNS / Dynv6 / deSEC:各自页面生成的 token;自定义:URL 模板占位符 {ipv4} {ipv6} {domain} {token}。' },
   { key: 'ddns_domain', type: 'text', def: '', label: '域名', desc: '填完整记录名,如 hub.example.com(裸根域 example.com 也可以);DuckDNS / Dynv6 填完整 zone(如 mypc.duckdns.org);No-IP 填完整 hostname(如 mypc.ddns.net)。' },
   { key: 'ddns_token', type: 'password', def: '', label: '令牌 / Token', desc: '解析服务商的 API 令牌或密钥对,仅保存在本地数据库,不会展示给其他设备。' },
-  { key: 'ddns_token', type: 'password', def: '', label: '令牌 / Token', desc: '解析服务商的 API 令牌,仅保存在本地数据库,不会展示给其他设备。' },
   { key: 'ddns_zone_id', type: 'text', def: '', label: 'Zone ID(仅 Cloudflare)', desc: 'Cloudflare 域名概览页右下角的 Zone ID。其他服务商无需填写。' },
   { key: 'ddns_url_template', type: 'text', def: '', label: '更新 URL 模板(仅自定义)', desc: '示例:https://ddns.example.com/update?domain={domain}&token={token}&v6={ipv6}&v4={ipv4}。保存后可用"立即更新"验证。' },
   { key: 'ddns_interval_minutes', type: 'number', def: 10, min: 1, max: 1440, label: '更新间隔(分钟)', desc: '定时把最新地址同步到解析服务商;IP 变化后最长等一个周期生效。' },
 ];
 
-const SECRET_KEYS = new Set(['access_password']);
+const SECRET_KEYS = new Set(['access_password', 'ddns_token']);
 // 运行时辅助值(非用户设置):免密授权 key
 const INTERNAL_DEF = { access_key: () => shortId(16) };
 
