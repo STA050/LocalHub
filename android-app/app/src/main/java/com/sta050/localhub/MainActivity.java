@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private int tab = 0; // 0 files 1 clips 2 images 3 mine
     private FrameLayout content;
     private TextView serverChip;
-    private final Button[] navBtns = new Button[5];
+    private final Button[] navBtns = new Button[4];
     private TextView pageTitle;
     private Button fab;
     private ProgressBar progress;
@@ -260,12 +260,13 @@ public class MainActivity extends Activity {
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(CARD);
         nav.setPadding(dp(8), dp(6), dp(8), dp(10));
-        String[] labels = {"文件", "剪贴板", "图床", "设置", "我的"};
-        for (int i = 0; i < 5; i++) {
+        String[] labels = {"文件", "剪贴板", "图床", "我的"};
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             Button b = new Button(this);
             b.setText(labels[i]);
-            b.setTextSize(15);
+            b.setTextSize(14);
+            b.setSingleLine(true);
             b.setAllCaps(false);
             b.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             b.setOnClickListener(v -> { tab = idx; renderTab(); });
@@ -278,7 +279,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderNav() {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 4; i++) {
             navBtns[i].setTextColor(i == tab ? PRIMARY : MUTED);
             navBtns[i].setTypeface(i == tab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             navBtns[i].setBackground(round(i == tab ? 0xFFEAF0FE : CARD, 12));
@@ -287,7 +288,7 @@ public class MainActivity extends Activity {
 
     private void renderTab() {
         renderNav();
-        String[] titles = {"文件快传", "剪贴板", "图床", "设置", "我的"};
+        String[] titles = {"文件快传", "剪贴板", "图床", "我的"};
         pageTitle.setText(titles[tab]);
         if (tab == 0) { fab.setText("＋ 上传文件"); fab.setVisibility(View.VISIBLE);
             fab.setOnClickListener(v -> pickFiles(REQ_FILE)); }
@@ -296,12 +297,11 @@ public class MainActivity extends Activity {
         else if (tab == 2) { fab.setText("＋ 上传图片"); fab.setVisibility(View.VISIBLE);
             fab.setOnClickListener(v -> pickFiles(REQ_IMAGE)); }
         else fab.setVisibility(View.GONE);
-        if (cur() == null && tab != 4) { showMine(); return; }
+        if (cur() == null && tab != 3) { showMine(); return; }
         switch (tab) {
             case 0: showFiles(""); break;
             case 1: showClips(""); break;
             case 2: showImages(); break;
-            case 3: showSettings(); break;
             default: showMine(); break;
         }
     }
@@ -367,7 +367,7 @@ public class MainActivity extends Activity {
     }
 
     private void connectAuto() {
-        if (servers.isEmpty()) { tab = 4; renderTab(); return; }
+        if (servers.isEmpty()) { tab = 3; renderTab(); return; }
         serverChip.setText("连接中…");
         setContent(loadingView());
         io.execute(() -> {
@@ -615,38 +615,54 @@ public class MainActivity extends Activity {
 
     // ---------- images ----------
     private void showImages() {
+        ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        GridView grid = new GridView(this);
-        grid.setNumColumns(3);
-        grid.setHorizontalSpacing(dp(6));
-        grid.setVerticalSpacing(dp(6));
-        grid.setPadding(dp(12), dp(6), dp(12), dp(12));
-        grid.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        root.addView(grid);
-        setContent(root);
+        root.setPadding(dp(9), dp(9), dp(9), dp(90));
+        sv.addView(root);
+        setContent(sv);
+        root.addView(emptyView("加载图片…"));
         io.execute(() -> {
             try {
                 JSONArray items = fetchItems("/api/images?limit=200");
-                runOnUiThread(() -> grid.setAdapter(new JsonAdapter(items, (item, parent) -> imageCell(item))));
+                runOnUiThread(() -> {
+                    root.removeAllViews();
+                    if (items.length() == 0) {
+                        root.addView(emptyView("还没有图片，点右下角上传"));
+                        return;
+                    }
+                    int cellH = dp(118);
+                    for (int i = 0; i < items.length(); i += 3) {
+                        LinearLayout row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.HORIZONTAL);
+                        for (int j = 0; j < 3; j++) {
+                            if (i + j < items.length()) {
+                                row.addView(imageCell(items.optJSONObject(i + j), cellH));
+                            } else {
+                                View blank = new View(this);
+                                blank.setLayoutParams(new LinearLayout.LayoutParams(0, cellH, 1));
+                                row.addView(blank);
+                            }
+                        }
+                        root.addView(row);
+                    }
+                });
             } catch (Exception e) { toast("加载失败：" + e.getMessage()); }
         });
     }
 
-    private View imageCell(JSONObject item) {
+    private View imageCell(JSONObject item, int cellH) {
         FrameLayout cell = new FrameLayout(this);
-        int size = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 3;
-        cell.setLayoutParams(new AbsListView.LayoutParams(size, size));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, cellH, 1);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        cell.setLayoutParams(lp);
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackground(round(0xFFE5E7EB, 10));
         cell.addView(iv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         String token = item.optString("public_token", "");
-        String path = item.optInt("has_thumb") == 1
-                ? "/api/images/" + item.optLong("id") + "/thumb"
-                : "/api/images/" + item.optLong("id") + "/raw?t=" + token;
+        String path = "/api/images/" + item.optLong("id") + "/raw?t=" + token;
         loadBitmap(path, iv);
         cell.setOnClickListener(v -> imageActions(item));
         return cell;
@@ -820,6 +836,21 @@ public class MainActivity extends Activity {
             root.addView(c);
         }
 
+        LinearLayout settingsEntry = card();
+        settingsEntry.addView(tv("服务器设置", 16, TEXT, true));
+        settingsEntry.addView(tv("保留时长、自动清理、访问口令、IPv6、DDNS 等都在这里改", 13, MUTED, false));
+        Button openSettings = btn("打开设置", true);
+        openSettings.setOnClickListener(v -> {
+            pageTitle.setText("设置");
+            fab.setVisibility(View.GONE);
+            showSettings();
+        });
+        LinearLayout seOps = new LinearLayout(this);
+        seOps.setPadding(0, dp(8), 0, 0);
+        seOps.addView(openSettings);
+        settingsEntry.addView(seOps);
+        root.addView(settingsEntry);
+
         LinearLayout about = card();
         about.addView(tv("LocalHub 原生版", 15, TEXT, true));
         about.addView(tv("文件、剪贴板、图床都是原生界面。系统分享里选 LocalHub 可直接上传到当前服务器。", 13, MUTED, false));
@@ -830,7 +861,7 @@ public class MainActivity extends Activity {
     }
 
     private void showServerPicker() {
-        if (servers.isEmpty()) { tab = 4; renderTab(); return; }
+        if (servers.isEmpty()) { tab = 3; renderTab(); return; }
         String[] labels = new String[servers.size() + 1];
         for (int i = 0; i < servers.size(); i++) {
             labels[i] = (i == currentIndex ? "● " : "○ ") + servers.get(i).name + "\n" + servers.get(i).url;
@@ -839,7 +870,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("选择服务器地址")
                 .setItems(labels, (d, which) -> {
-                    if (which == servers.size()) { tab = 4; renderTab(); }
+                    if (which == servers.size()) { tab = 3; renderTab(); }
                     else connectTo(which);
                 })
                 .setNeutralButton("自动重连", (d, w) -> connectAuto())
@@ -965,7 +996,7 @@ public class MainActivity extends Activity {
     private void handleShare(Intent intent) {
         if (servers.isEmpty()) {
             toast("先在 App 里添加服务器地址，再分享");
-            tab = 4; renderTab();
+            tab = 3; renderTab();
             return;
         }
         List<Uri> uris = new ArrayList<>();
@@ -1030,6 +1061,9 @@ public class MainActivity extends Activity {
 
     private void buildSettings(LinearLayout root, JSONArray items) {
         root.removeAllViews();
+        TextView hint = tv("改完拉到最下面点「保存设置」。带开关的点开关，带输入框的点框里改数字或文字。", 13, MUTED, false);
+        hint.setPadding(dp(16), dp(4), dp(16), dp(4));
+        root.addView(hint);
         Map<String, Object> editors = new HashMap<>();
         for (int i = 0; i < items.length(); i++) {
             JSONObject it = items.optJSONObject(i);
@@ -1037,21 +1071,30 @@ public class MainActivity extends Activity {
             String key = it.optString("key");
             String type = it.optString("type");
             LinearLayout c = card();
-            c.addView(tv(it.optString("label", key), 16, TEXT, true));
-            String desc = it.optString("desc", "");
-            if (!desc.isEmpty()) c.addView(tv(desc, 12, MUTED, false));
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = tv(it.optString("label", key), 16, TEXT, true);
+            label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            topRow.addView(label);
             if (type.equals("switch")) {
                 Switch sw = new Switch(this);
                 sw.setChecked(it.optBoolean("value"));
-                sw.setPadding(0, dp(6), 0, 0);
-                c.addView(sw);
+                topRow.addView(sw);
                 editors.put(key, sw);
-            } else if (type.equals("select")) {
+            }
+            c.addView(topRow);
+            String desc = it.optString("desc", "");
+            if (!desc.isEmpty()) {
+                TextView d = tv(desc, 12, MUTED, false);
+                d.setPadding(0, dp(4), 0, dp(6));
+                c.addView(d);
+            }
+            if (type.equals("select")) {
                 JSONArray opts = it.optJSONArray("options");
                 JSONObject labels = it.optJSONObject("optionLabels");
                 String curVal = it.optString("value");
-                TextView val = tv(labels != null ? labels.optString(curVal, curVal) : curVal, 15, PRIMARY, true);
-                val.setPadding(0, dp(8), 0, dp(4));
+                Button val = btn((labels != null ? labels.optString(curVal, curVal) : curVal) + "  ▾", false);
                 final String[] chosen = {curVal};
                 val.setOnClickListener(v -> {
                     if (opts == null) return;
@@ -1062,22 +1105,29 @@ public class MainActivity extends Activity {
                     }
                     new AlertDialog.Builder(this).setItems(names, (d, w) -> {
                         chosen[0] = opts.optString(w);
-                        val.setText(names[w]);
+                        val.setText(names[w] + "  ▾");
                     }).show();
                 });
                 c.addView(val);
                 editors.put(key, chosen);
-            } else {
+            } else if (!type.equals("switch")) {
                 EditText et = new EditText(this);
+                et.setBackground(round(0xFFF1F5F9, 10));
+                et.setTextColor(TEXT);
+                et.setTextSize(16);
+                et.setPadding(dp(14), dp(12), dp(14), dp(12));
+                et.setSingleLine(!key.equals("ddns_url_template"));
                 if (type.equals("password")) {
                     et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
                     et.setHint(it.optBoolean("passwordSet") || it.optBoolean("tokenSet")
-                            ? "已设置，留空保持不变" : "未设置");
+                            ? "已设置，留空保持不变" : "未设置，点这里输入");
                 } else if (type.equals("number") || type.equals("slider")) {
                     et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
                     et.setText(it.optString("value"));
+                    et.setHint("点这里改数字");
                 } else {
                     et.setText(it.optString("value"));
+                    et.setHint("点这里输入");
                 }
                 c.addView(et);
                 editors.put(key, et);
