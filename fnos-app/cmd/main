@@ -1,0 +1,74 @@
+#!/bin/bash
+# LocalHub fnOS lifecycle: start / stop / status
+LOG_FILE="${TRIM_PKGVAR}/localhub.log"
+PID_FILE="${TRIM_PKGVAR}/localhub.pid"
+# Prefer the user-visible shared folder (LocalHub/data in file manager)
+DATA_DIR="${TRIM_DATA_SHARE_PATHS%%:*}"
+[ -z "$DATA_DIR" ] && DATA_DIR="${TRIM_PKGVAR}/data"
+mkdir -p "$DATA_DIR" "${TRIM_PKGVAR}"
+
+log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"; }
+
+status_app() {
+  if [ -f "$PID_FILE" ]; then
+    local pid
+    pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$PID_FILE"
+  fi
+  return 1
+}
+
+start_app() {
+  if status_app; then return 0; fi
+  log_msg "Starting LocalHub on port 5217, data in $DATA_DIR"
+  cd "${TRIM_APPDEST}" || { echo "应用目录不存在: ${TRIM_APPDEST}" > "$TRIM_TEMP_LOGFILE"; return 1; }
+  PORT=5217 DATA_DIR="$DATA_DIR" \
+    "${TRIM_APPDEST}/node/bin/node" --max-old-space-size=256 \
+    "${TRIM_APPDEST}/server/index.js" >> "$LOG_FILE" 2>&1 &
+  echo "$!" > "$PID_FILE"
+  # wait briefly and confirm it stayed up
+  sleep 2
+  if ! status_app; then
+    echo "LocalHub 启动失败，请查看日志: $LOG_FILE" > "$TRIM_TEMP_LOGFILE"
+    return 1
+  fi
+  return 0
+}
+
+stop_app() {
+  log_msg "Stopping LocalHub"
+  if [ ! -f "$PID_FILE" ]; then return 0; fi
+  local pid
+  pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$PID_FILE"
+    return 0
+  fi
+  kill -TERM "$pid" 2>> "$LOG_FILE" || true
+  local count=0
+  while kill -0 "$pid" 2>/dev/null && [ "$count" -lt 10 ]; do
+    sleep 1
+    count=$((count + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -KILL "$pid" 2>> "$LOG_FILE" || true
+  fi
+  rm -f "$PID_FILE"
+  return 0
+}
+
+case "$1" in
+  start) start_app ;;
+  stop) stop_app ;;
+  status)
+    if status_app; then exit 0; fi
+    exit 3
+    ;;
+  *)
+    echo "Unknown command: $1" > "$TRIM_TEMP_LOGFILE"
+    exit 1
+    ;;
+esac

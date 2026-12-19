@@ -1,0 +1,13 @@
+appname="LocalHub"
+version="1.0.4"
+display_name="LocalHub"
+desc="局域网多设备快传工作台：大文件传输、剪贴板同步、图片托管、分享链接。支持 Tailscale 与 IPv6 DDNS 访问。"
+maintainer="STA050"
+maintainer_url="https://github.com/STA050/LocalHub"
+source="thirdparty"
+platform="x86"
+desktop_uidir=ui
+desktop_applaunchname=LocalHub.main
+service_port=5217
+checkport=true
+ctl_stop=true
