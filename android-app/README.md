@@ -1,6 +1,6 @@
 # LocalHub Android App
 
-零依赖原生壳（框架 API + WebView），服务端仍跑在 NAS/电脑上，App 负责连接。
+零依赖原生客户端（框架 API，无 WebView），服务端仍跑在 NAS/电脑上，App 通过 REST API 连接。文件/剪贴板/图床/我的 四个原生页面。
 
 功能：
 - 记住多个服务器地址（家里局域网、Tailscale、DDNS…），打开时按顺序探测，自动连能通的那个
