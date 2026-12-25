@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the four LocalHub release packages into dist/:
-#   LocalHub-<version>-server.zip           slim, Linux/NAS (start.sh checks/downloads Node)
-#   LocalHub-<version>-portable.zip         slim, Windows   (Start-LocalHub.bat checks/downloads Node)
-#   LocalHub-<version>-server-direct.zip    bundled Node, Linux x64, runs offline
-#   LocalHub-<version>-portable-direct.zip  bundled Node, Windows x64, runs offline
+#   LocalHub-<version>-linux.zip             slim, Linux/NAS (start.sh checks/downloads Node)
+#   LocalHub-<version>-windows.zip           slim, Windows   (Start-LocalHub.bat checks/downloads Node)
+#   LocalHub-<version>-linux-portable.zip    bundled Node, Linux x64, runs offline
+#   LocalHub-<version>-windows-portable.zip  bundled Node, Windows x64, runs offline
 # Usage: bash scripts/build-release.sh v1.0.4
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -63,9 +63,9 @@ zip_pkg() { # staging-dir top-folder out-name
   (cd "$1" && zip -r -q "$OLDPWD/dist/$3" "$2")
   echo "dist/$3  $(du -h "dist/$3" | cut -f1)"
 }
-zip_pkg "$STAGE/server"          localhub "LocalHub-${VERSION}-server.zip"
-zip_pkg "$STAGE/portable"        LocalHub "LocalHub-${VERSION}-portable.zip"
-zip_pkg "$STAGE/server-direct"   localhub "LocalHub-${VERSION}-server-direct.zip"
-zip_pkg "$STAGE/portable-direct" LocalHub "LocalHub-${VERSION}-portable-direct.zip"
+zip_pkg "$STAGE/server"          localhub "LocalHub-${VERSION}-linux.zip"
+zip_pkg "$STAGE/portable"        LocalHub "LocalHub-${VERSION}-windows.zip"
+zip_pkg "$STAGE/server-direct"   localhub "LocalHub-${VERSION}-linux-portable.zip"
+zip_pkg "$STAGE/portable-direct" LocalHub "LocalHub-${VERSION}-windows-portable.zip"
 (cd dist && sha256sum LocalHub-*.zip > SHA256SUMS.txt)
 cat dist/SHA256SUMS.txt
