@@ -68,9 +68,26 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
 
-    // ---------- palette ----------
-    static final int BG = 0xFFF4F6F8, CARD = 0xFFFFFFFF, PRIMARY = 0xFF2563EB,
-            TEXT = 0xFF111827, MUTED = 0xFF6B7280, LINE = 0xFFE5E7EB, DANGER = 0xFFDC2626;
+    // ---------- palette (theme-aware) ----------
+    int BG, CARD, PRIMARY, TEXT, MUTED, LINE, DANGER, CHIP, INPUT;
+    boolean dark;
+
+    private void applyTheme() {
+        String mode = prefs().getString("themeMode", "system");
+        int ui = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        dark = mode.equals("dark")
+                || (mode.equals("system") && ui == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        PRIMARY = 0xFF2563EB;
+        DANGER = 0xFFDC2626;
+        if (dark) {
+            BG = 0xFF0F172A; CARD = 0xFF1E293B; TEXT = 0xFFF1F5F9;
+            MUTED = 0xFF94A3B8; LINE = 0xFF334155; CHIP = 0xFF1D3557; INPUT = 0xFF0F172A;
+        } else {
+            BG = 0xFFF4F6F8; CARD = 0xFFFFFFFF; TEXT = 0xFF111827;
+            MUTED = 0xFF6B7280; LINE = 0xFFE5E7EB; CHIP = 0xFFEAF0FE; INPUT = 0xFFF1F5F9;
+        }
+    }
 
     static class Server {
         String name, url;
@@ -149,7 +166,7 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setAllCaps(false);
         b.setTextColor(primary ? Color.WHITE : PRIMARY);
-        b.setBackground(round(primary ? PRIMARY : 0xFFEAF0FE, 10));
+        b.setBackground(round(primary ? PRIMARY : CHIP, 10));
         b.setPadding(dp(14), dp(6), dp(14), dp(6));
         return b;
     }
@@ -191,6 +208,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applyTheme();
         loadServers();
         buildShell();
         Intent intent = getIntent();
@@ -282,7 +300,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             navBtns[i].setTextColor(i == tab ? PRIMARY : MUTED);
             navBtns[i].setTypeface(i == tab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            navBtns[i].setBackground(round(i == tab ? 0xFFEAF0FE : CARD, 12));
+            navBtns[i].setBackground(round(i == tab ? CHIP : CARD, 12));
         }
     }
 
@@ -588,29 +606,54 @@ public class MainActivity extends Activity {
 
     private void newClip() {
         EditText et = new EditText(this);
-        et.setHint("输入或粘贴文本");
+        et.setHint("输入或粘贴文本，回车发送，Ctrl+回车换行");
         et.setMinLines(4);
         et.setGravity(Gravity.TOP);
-        new AlertDialog.Builder(this)
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle("新建剪贴板文本")
                 .setView(et)
-                .setPositiveButton("发送", (d, w) -> {
-                    String text = et.getText().toString();
-                    if (text.trim().isEmpty()) return;
-                    io.execute(() -> {
-                        try {
-                            Resp r = http("POST", "/api/clips",
-                                    new JSONObject().put("content", text).toString());
-                            if (r.code == 201 || r.code == 200) {
-                                toast("已发送");
-                                runOnUiThread(() -> showClips(""));
-                            } else if (r.code == 401) runOnUiThread(this::showLogin);
-                            else toast("发送失败 HTTP " + r.code);
-                        } catch (Exception e) { toast("发送失败：" + e.getMessage()); }
-                    });
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                .setPositiveButton("发送", (d, w) -> sendClip(et.getText().toString()))
+                .setNegativeButton("取消", null);
+        AlertDialog dlg = builder.create();
+        et.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == android.view.KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                if (event.isCtrlPressed()) {
+                    int pos = et.getSelectionStart();
+                    et.getText().insert(Math.max(0, pos), "\n");
+                } else {
+                    sendClip(et.getText().toString());
+                    dlg.dismiss();
+                }
+                return true;
+            }
+            return false;
+        });
+        et.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                sendClip(et.getText().toString());
+                dlg.dismiss();
+                return true;
+            }
+            return false;
+        });
+        dlg.show();
+    }
+
+    private void sendClip(String text) {
+        if (text.trim().isEmpty()) return;
+        io.execute(() -> {
+            try {
+                Resp r = http("POST", "/api/clips",
+                        new JSONObject().put("content", text).toString());
+                if (r.code == 201 || r.code == 200) {
+                    toast("已发送到所有设备");
+                    runOnUiThread(() -> { if (tab == 1) showClips(""); });
+                } else if (r.code == 401) runOnUiThread(this::showLogin);
+                else toast("发送失败 HTTP " + r.code);
+            } catch (Exception e) { toast("发送失败：" + e.getMessage()); }
+        });
     }
 
     // ---------- images ----------
@@ -658,7 +701,7 @@ public class MainActivity extends Activity {
         cell.setLayoutParams(lp);
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackground(round(0xFFE5E7EB, 10));
+        iv.setBackground(round(LINE, 10));
         cell.addView(iv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         String token = item.optString("public_token", "");
@@ -835,6 +878,28 @@ public class MainActivity extends Activity {
             c.addView(ops);
             root.addView(c);
         }
+
+        LinearLayout themeCard = card();
+        themeCard.addView(tv("外观模式", 16, TEXT, true));
+        String mode = prefs().getString("themeMode", "system");
+        String modeLabel = mode.equals("dark") ? "夜间模式"
+                : mode.equals("light") ? "白天模式" : "跟随系统";
+        themeCard.addView(tv("当前：" + modeLabel, 13, MUTED, false));
+        LinearLayout themeOps = new LinearLayout(this);
+        themeOps.setOrientation(LinearLayout.HORIZONTAL);
+        themeOps.setPadding(0, dp(8), 0, 0);
+        String[][] modes = {{"跟随系统", "system"}, {"白天", "light"}, {"夜间", "dark"}};
+        for (String[] m : modes) {
+            Button b = btn(m[0], mode.equals(m[1]));
+            b.setOnClickListener(v -> {
+                prefs().edit().putString("themeMode", m[1]).apply();
+                recreate();
+            });
+            themeOps.addView(b);
+            themeOps.addView(spacer());
+        }
+        themeCard.addView(themeOps);
+        root.addView(themeCard);
 
         LinearLayout settingsEntry = card();
         settingsEntry.addView(tv("服务器设置", 16, TEXT, true));
@@ -1112,7 +1177,7 @@ public class MainActivity extends Activity {
                 editors.put(key, chosen);
             } else if (!type.equals("switch")) {
                 EditText et = new EditText(this);
-                et.setBackground(round(0xFFF1F5F9, 10));
+                et.setBackground(round(INPUT, 10));
                 et.setTextColor(TEXT);
                 et.setTextSize(16);
                 et.setPadding(dp(14), dp(12), dp(14), dp(12));
