@@ -120,13 +120,9 @@
     const dark = mode === 'dark' || (mode === 'system' && themeMedia.matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.dataset.themeMode = mode;
-    $$('#themeSwitch button').forEach(b =>
-      b.classList.toggle('active', b.dataset.themeMode === mode));
     const sel = $('#themeSelect');
     if (sel) sel.value = mode;
   }
-  $$('#themeSwitch button').forEach(b =>
-    b.addEventListener('click', () => applyTheme(b.dataset.themeMode)));
   const themeSelect = $('#themeSelect');
   if (themeSelect) themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
   themeMedia.addEventListener('change', () => {

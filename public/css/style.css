@@ -92,7 +92,7 @@ a { color: var(--primary); text-decoration: none; }
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 26px;
   border-bottom: 1px solid var(--border);
-  background: rgba(248, 250, 252, .85);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
   backdrop-filter: blur(8px);
   position: sticky; top: 0; z-index: 20;
 }
