@@ -14,7 +14,7 @@ function currentVersion() {
 
 function fetchBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'LocalHub-Updater' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'LocalHub-Updater' } }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if (redirects > 5) return reject(new Error('重定向过多'));
@@ -28,7 +28,9 @@ function fetchBuffer(url, redirects = 0) {
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve(Buffer.concat(chunks)));
       res.on('error', reject);
-    }).on('error', reject);
+    });
+    req.setTimeout(15000, () => req.destroy(new Error('连接 GitHub 超时,NAS 可能无法直连 GitHub,检查网络或代理设置')));
+    req.on('error', reject);
   });
 }
 
