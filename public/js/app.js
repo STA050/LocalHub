@@ -112,6 +112,28 @@
   }
 
   $('#loginBtn').addEventListener('click', doLogin);
+
+  /* ============ 外观模式:跟随系统 / 白天 / 夜间 ============ */
+  const themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme(mode) {
+    localStorage.setItem('lh-theme', mode);
+    const dark = mode === 'dark' || (mode === 'system' && themeMedia.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themeMode = mode;
+    $$('#themeSwitch button').forEach(b =>
+      b.classList.toggle('active', b.dataset.themeMode === mode));
+    const sel = $('#themeSelect');
+    if (sel) sel.value = mode;
+  }
+  $$('#themeSwitch button').forEach(b =>
+    b.addEventListener('click', () => applyTheme(b.dataset.themeMode)));
+  const themeSelect = $('#themeSelect');
+  if (themeSelect) themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
+  themeMedia.addEventListener('change', () => {
+    if ((localStorage.getItem('lh-theme') || 'system') === 'system') applyTheme('system');
+  });
+  applyTheme(localStorage.getItem('lh-theme') || 'system');
+
   $('#loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
   async function doLogin() {
     const pw = $('#loginPassword').value;
@@ -557,6 +579,19 @@
       chip.classList.remove('hidden');
     } else chip.classList.add('hidden');
   }, 250));
+
+  clipInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const pos = clipInput.selectionStart;
+      clipInput.setRangeText('\n', pos, clipInput.selectionEnd, 'end');
+      clipInput.dispatchEvent(new Event('input'));
+    } else if (!e.shiftKey) {
+      e.preventDefault();
+      $('#clipSendBtn').click();
+    }
+  });
 
   $('#clipSendBtn').addEventListener('click', async () => {
     const text = clipInput.value;

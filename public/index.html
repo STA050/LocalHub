@@ -39,6 +39,11 @@
       <button class="nav-item" data-view="settings"><span class="nav-ico">⚙️</span>设置</button>
     </nav>
     <div class="sidebar-foot">
+      <div class="theme-switch" id="themeSwitch">
+        <button data-theme-mode="system">跟随系统</button>
+        <button data-theme-mode="light">白天</button>
+        <button data-theme-mode="dark">夜间</button>
+      </div>
       <div id="onlineBadge" class="online-badge online"><span class="dot"></span><span id="onlineText">本机在线</span></div>
       <button id="qrBtnSide" class="btn btn-soft btn-block">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14h1M14 20h1M17.5 17.5h3.5v3.5h-3.5z"/></svg>
@@ -54,6 +59,11 @@
         <h2 id="viewTitle">文件快传</h2>
       </div>
       <div class="topbar-actions">
+        <select id="themeSelect" title="外观模式">
+          <option value="system">跟随系统</option>
+          <option value="light">白天模式</option>
+          <option value="dark">夜间模式</option>
+        </select>
         <div id="onlineBadgeTop" class="online-badge online"><span class="dot"></span><span id="onlineTextTop">1</span></div>
         <button id="qrBtn" class="btn btn-primary">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14h1M14 20h1M17.5 17.5h3.5v3.5h-3.5z"/></svg>
@@ -102,7 +112,7 @@
       <!-- 剪贴板 -->
       <section class="view hidden" id="view-clips">
         <div class="composer card">
-          <textarea id="clipInput" rows="3" placeholder="输入要同步的文本、链接或代码片段…(在页面任意位置 Ctrl+V 也能快速发送)"></textarea>
+          <textarea id="clipInput" rows="3" placeholder="输入要同步的文本、链接或代码片段…回车发送到所有设备,Ctrl+回车换行"></textarea>
           <div class="composer-foot">
             <input id="clipTags" class="tag-input" placeholder="标签(逗号分隔,可选)">
             <span id="clipDetect" class="detect-chip hidden"></span>
