@@ -739,7 +739,7 @@ public class MainActivity extends Activity {
         String name = item.optString("name", "图片");
         String rawUrl = cur().url + "/api/images/" + item.optLong("id")
                 + "/raw?t=" + item.optString("public_token", "");
-        String[] ops = {"查看大图", "复制直链", "复制 Markdown", "创建分享链接", "删除"};
+        String[] ops = {"查看大图", "下载图片", "复制直链", "复制 Markdown", "复制 HTML", "创建分享链接", "删除"};
         new AlertDialog.Builder(this)
                 .setTitle(name)
                 .setItems(ops, (d, which) -> {
@@ -749,18 +749,36 @@ public class MainActivity extends Activity {
                             showBigImage(item);
                             break;
                         case 1:
+                            try {
+                                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(rawUrl));
+                                String ck = cookie();
+                                if (ck != null) r.addRequestHeader("Cookie", ck);
+                                r.setNotificationVisibility(
+                                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                                r.setDestinationInExternalPublicDir(
+                                        Environment.DIRECTORY_DOWNLOADS, name);
+                                ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                                toast("开始下载到「下载」目录");
+                            } catch (Exception e) { toast("下载失败：" + e.getMessage()); }
+                            break;
+                        case 2:
                             cm.setPrimaryClip(ClipData.newPlainText("LocalHub", rawUrl));
                             toast("直链已复制");
                             break;
-                        case 2:
+                        case 3:
                             cm.setPrimaryClip(ClipData.newPlainText("LocalHub",
                                     "![" + name + "](" + rawUrl + ")"));
                             toast("Markdown 已复制");
                             break;
-                        case 3:
+                        case 4:
+                            cm.setPrimaryClip(ClipData.newPlainText("LocalHub",
+                                    "<img src=\"" + rawUrl + "\" alt=\"" + name + "\">"));
+                            toast("HTML 已复制");
+                            break;
+                        case 5:
                             createShare("image", item.optLong("id"), name);
                             break;
-                        case 4:
+                        case 6:
                             confirmDelete("删除图片「" + name + "」？",
                                     "/api/images/" + item.optLong("id"), this::showImages);
                             break;

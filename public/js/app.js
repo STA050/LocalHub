@@ -1330,10 +1330,7 @@
     }
   }
 
-  initAuth().then((ok) => { if (ok) boot(); });
-})();
-
-  /* ============ 在线更新 ============ */
+/* ============ 在线更新 ============ */
   (function initUpdate() {
     const info = $('#updateInfo');
     if (!info) return;
@@ -1373,3 +1370,6 @@
     });
     check();
   })();
+
+  initAuth().then((ok) => { if (ok) boot(); });
+})();
