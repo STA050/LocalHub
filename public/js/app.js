@@ -1336,3 +1336,44 @@
 
   initAuth().then((ok) => { if (ok) boot(); });
 })();
+
+  /* ============ 在线更新 ============ */
+  (function initUpdate() {
+    const info = $('#updateInfo');
+    if (!info) return;
+    const checkBtn = $('#updateCheckBtn');
+    const applyBtn = $('#updateApplyBtn');
+    async function check() {
+      info.textContent = '正在检查 GitHub 上的最新版本…';
+      try {
+        const d = await api('/api/system/update/check');
+        if (!d.supported) {
+          info.textContent = `当前版本 v${d.current}。当前运行方式不支持在线更新,请用新版安装包覆盖。`;
+          applyBtn.classList.add('hidden');
+        } else if (d.hasUpdate) {
+          info.textContent = `当前版本 v${d.current},有新版 v${d.latest}。更新会覆盖程序文件并自动重启,数据不受影响。`;
+          applyBtn.classList.remove('hidden');
+        } else {
+          info.textContent = `当前版本 v${d.current},已经是最新版。`;
+          applyBtn.classList.add('hidden');
+        }
+      } catch (e) {
+        info.textContent = '检查更新失败:' + e.message;
+      }
+    }
+    checkBtn.addEventListener('click', check);
+    applyBtn.addEventListener('click', async () => {
+      if (!confirm('确定更新并重启服务?数据不受影响,约 10 秒恢复。')) return;
+      applyBtn.disabled = true;
+      info.textContent = '正在下载并更新,请稍候…';
+      try {
+        const d = await api('/api/system/update/apply', { method: 'POST', body: {} });
+        info.textContent = `已更新到 v${d.version},服务重启中,10 秒后自动刷新…`;
+        setTimeout(() => location.reload(), 10000);
+      } catch (e) {
+        info.textContent = '更新失败:' + e.message;
+        applyBtn.disabled = false;
+      }
+    });
+    check();
+  })();

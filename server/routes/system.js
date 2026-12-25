@@ -5,6 +5,7 @@ const { storageStats } = require('../cleanup');
 const { detectAddresses, addressUrlsStable } = require('../ddns');
 const { checkFirewall, fixFirewall } = require('../firewall');
 const { SECRET_KEYS } = require('../settings');
+const { checkUpdate, applyUpdate, currentVersion } = require('../update');
 
 /** 系统:设置 / 网络 / 仪表盘 */
 function systemRouter(ctx) {
@@ -138,6 +139,16 @@ function systemRouter(ctx) {
       restartRequired: applied.port !== undefined && applied.port !== before.port,
       notice: applied.port !== undefined && applied.port !== before.port ? `端口已改为 ${applied.port},重启服务后生效` : null,
     });
+  });
+
+  // ---- 在线更新(从 GitHub main 拉源码覆盖 server/public,监督进程以退出码 42 重启) ----
+  r.get('/update/check', async (req, res) => {
+    try { res.json({ ...(await checkUpdate()), supported: process.env.LOCALHUB_SELF_UPDATE === '1' }); }
+    catch (e) { res.status(502).json({ error: 'check_failed', message: '检查更新失败:' + e.message, current: currentVersion() }); }
+  });
+  r.post('/update/apply', async (req, res) => {
+    try { res.json(await applyUpdate()); }
+    catch (e) { res.status(500).json({ error: 'update_failed', message: e.message }); }
   });
 
   // ---- 仪表盘 ----
