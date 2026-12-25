@@ -48,7 +48,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          OUT="$PWD/dist/LocalHub-${GITHUB_REF_NAME}.apk" bash android-app/build-apk.sh
+          OUT="$PWD/dist/LocalHub-${GITHUB_REF_NAME}-android.apk" bash android-app/build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: apk
@@ -78,7 +78,7 @@ jobs:
           export PATH="/tmp:$PATH"
           bash fnos-app/build-fpk.sh
           mkdir -p dist
-          mv fnos-app/LocalHub.fpk "dist/LocalHub-${GITHUB_REF_NAME}-x86.fpk"
+          mv fnos-app/LocalHub.fpk "dist/LocalHub-${GITHUB_REF_NAME}-fnos-x86.fpk"
       - uses: actions/upload-artifact@v4
         with:
           name: fpk
