@@ -1,0 +1,23 @@
+[
+  {
+    "stepTitle": "数据存储位置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "上传文件、图片和数据库存放的位置。留空使用默认共享文件夹（跟应用装在同一存储空间）。想放到其他存储空间，填绝对路径，例如 /vol2/1000/LocalHub/data。改位置后重启应用，旧数据会自动复制过去。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_data_path",
+        "label": "数据目录（留空为默认）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^(/vol[0-9]+/[^\\s]+)?$",
+            "message": "请填 /vol 开头的绝对路径，或留空"
+          }
+        ]
+      }
+    ]
+  }
+]

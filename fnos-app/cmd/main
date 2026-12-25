@@ -2,10 +2,21 @@
 # LocalHub fnOS lifecycle: start / stop / status
 LOG_FILE="${TRIM_PKGVAR}/localhub.log"
 PID_FILE="${TRIM_PKGVAR}/localhub.pid"
-# Prefer the user-visible shared folder (LocalHub/data in file manager)
-DATA_DIR="${TRIM_DATA_SHARE_PATHS%%:*}"
-[ -z "$DATA_DIR" ] && DATA_DIR="${TRIM_PKGVAR}/data"
+# Default: user-visible shared folder (LocalHub/data in file manager).
+# wizard_data_path lets the user put data on another storage volume.
+SHARE_DIR="${TRIM_DATA_SHARE_PATHS%%:*}"
+[ -z "$SHARE_DIR" ] && SHARE_DIR="${TRIM_PKGVAR}/data"
+DATA_DIR="$SHARE_DIR"
+if [ -n "${wizard_data_path:-}" ]; then
+  case "$wizard_data_path" in
+    /vol[0-9]*/*) DATA_DIR="$wizard_data_path" ;;
+  esac
+fi
 mkdir -p "$DATA_DIR" "${TRIM_PKGVAR}"
+# First start on a new data dir: copy existing data over (never overwrite)
+if [ "$DATA_DIR" != "$SHARE_DIR" ] && [ ! -f "$DATA_DIR/localhub.db" ] && [ -f "$SHARE_DIR/localhub.db" ]; then
+  cp -a "$SHARE_DIR/." "$DATA_DIR/" 2>/dev/null || true
+fi
 
 log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"; }
 
