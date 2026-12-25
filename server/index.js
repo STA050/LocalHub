@@ -44,6 +44,10 @@ function startServer(opts = {}) {
 
   const app = express();
   const server = http.createServer(app);
+  // Node 默认 keepAliveTimeout=5s:浏览器复用空闲连接时会被服务端 RST,
+  // 表现为页面停留几秒后请求报连接重置。拉长到 60s 避开。
+  server.keepAliveTimeout = 60 * 1000;
+  server.headersTimeout = 61 * 1000;
   const hub = new Hub();
 
   /**
